@@ -17,9 +17,9 @@
     "@capacitor-community/speech-recognition": "7.0.1",
     "@capacitor-community/text-to-speech": "8.0.2",
     "@capacitor-mlkit/barcode-scanning": "8.2.2",
-    "@capacitor/android": "8.6.2",
+    "@capacitor/android": "8.6.3",
     "@capacitor/app": "8.1.2",
-    "@capacitor/core": "8.6.2",
+    "@capacitor/core": "8.6.3",
     "@capacitor/haptics": "8.0.2",
     "@capacitor/local-notifications": "8.3.1",
     "@capacitor/preferences": "8.0.1",
@@ -29,12 +29,12 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.6.2",
+    "@capacitor/cli": "8.6.3",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "typescript": "7.0.2",
-    "vite": "8.3.8",
-    "vitest": "5.1.1"
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
   }
 }
