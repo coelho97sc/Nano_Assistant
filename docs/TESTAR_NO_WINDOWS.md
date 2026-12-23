@@ -87,7 +87,7 @@ e o que aconteceu.
 - [ ] 5. Na última resposta, **Tentar de novo** gera outra; na tua última pergunta, **Editar** funciona.
 - [ ] 6. Escreves em inglês e ele responde em inglês; em português responde em português.
 - [ ] 7. Sobes na conversa durante uma resposta longa: aparece um botão para voltar ao fim.
-- [ ] 8. Botão de anexar (clipe): anexas um `.txt` ou `.md` e perguntas sobre ele. Uma imagem ou PDF é recusado com a razão.
+- [ ] 8. Botão de anexar (clipe): anexas um `.txt` ou `.md` e perguntas sobre ele. Uma imagem ou um PDF também são aceites (a imagem precisa de um modelo de visão).
 - [ ] 9. Barra lateral: mudar o nome, apagar e pesquisar conversas.
 
 ### Atalhos de teclado
@@ -228,6 +228,14 @@ Precisa de um modelo com ferramentas (Groq/Gemini/Mistral, ou o local).
 
 ### Voz "mordomo" em inglês (2026-11-26)
 - [ ] 105. **A voz "mordomo" (estilo Jarvis).** Põe a língua em **inglês**, em Definições → Voz → Voz do NANO escolhe o motor **Voz offline natural** (instala o Kokoro se ainda não estiver) e a voz **George · Butler (UK)**. Carrega em **Ouvir**: deve soar calma, cheia e com um eco muito leve de sala, como a amostra `voz-realista/estilo-jarvis/1-EN-George-estilo-Jarvis-RECOMENDADA.mp3`. Compara com "George (UK)". Depois faz uma pergunta por voz e anota se a primeira frase começa a falar tão depressa como antes (o estilo acrescenta só uns centésimos de segundo).
+
+### Visão com modelos escolhidos pela conta (2026-12-23)
+- [ ] 106. **Só com a chave da Groq.** Em Definições → IA põe o modo **CLOUD** com a Groq e anexa uma fotografia com a pergunta `o que é isto?`. Deve descrever a imagem. Era isto que estava avariado.
+- [ ] 107. Repete o 106 com a **Google** e depois com a **Mistral** como fornecedor preferido (só as que tiveres com chave).
+- [ ] 108. Com **Ver o ecrã com IA** ligado (Definições → Privacidade), pede `o que estou a ver?`. O pedido de autorização diz **quem vê a imagem** (ex.: "Quem vê a imagem: Groq. Se falhar: Google."). Recusa uma vez (nada é visto) e aceita na segunda.
+- [ ] 109. Desliga a internet e anexa uma imagem em modo **CLOUD**. O NANO deve falar da **ligação à internet**, e não dizer que falta um modelo.
+- [ ] 110. Em modo **LOCAL**, sem modelo de visão no Ollama, anexa uma imagem. Deve explicar como instalar um (`ollama pull llama3.2-vision`), sem dizer "daqui a pouco".
+- [ ] 111. No telemóvel, com a app ligada ao PC, pede `olha pela câmara e diz-me o que é isto`. O cartão diz quem vai ver a foto (em AUTO com várias chaves, por exemplo "Groq/Google"); só depois de aceitares é que a câmara abre.
 
 ---
 

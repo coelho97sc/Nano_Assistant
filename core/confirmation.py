@@ -150,11 +150,13 @@ def humanise_target(target) -> str:
 def _preview(capability: str, args: dict) -> dict:
     """Extra facts that change the size of the decision. Read-only, best-effort.
 
-    Only two cases need it, and both are cases where the same sentence can mean
-    a small thing or a large one:
+    Only three cases need it, and all are cases where the same sentence can
+    mean a small thing or a large one:
 
     * a batch close, where "todas as janelas do Discord" is one window or nine;
-    * recycling a folder, where the name says nothing about what is inside.
+    * recycling a folder, where the name says nothing about what is inside;
+    * looking at the screen with AI, where who receives the picture depends on
+      the provider mode. It is read from the settings, never from the network.
 
     Any failure here is swallowed. Not being able to DESCRIBE a target must
     never turn into not ASKING about it.
@@ -167,6 +169,12 @@ def _preview(capability: str, args: dict) -> dict:
             return {"count": len(group),
                     "items": [w["title"] for w in group[:10]],
                     "note": tr("{count} janela(s) serão fechadas.", count=len(group))}
+
+        if capability == "pc.screen.describe":
+            from core import vision
+
+            note = vision.destination_note()
+            return {"note": note} if note else {}
 
         if capability in {"pc.file.recycle", "pc.folder.recycle"}:
             from core.pc_control import fileops

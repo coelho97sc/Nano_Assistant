@@ -177,11 +177,18 @@ BROKER = CameraBroker()
 def _seen_by() -> dict:
     """Where a photo would be looked at right now (local first)."""
     from core import vision
-    found = vision.candidates(prefer_local=True)
-    if not found:
+    found = vision.status(prefer_local=True)
+    if not found["available"]:
         return {}
-    provider, _model = found[0]
-    return {"provider": provider, "local": provider == "ollama"}
+    if found["local"]:
+        return {"provider": found["provider"], "local": True}
+    # Every cloud the photo may reach goes on the card, first choice first: in
+    # AUTO the next one looks when the first cannot. "Groq/Mistral/Google" fits
+    # the card's 20 characters, and phones show a name they do not know as is.
+    clouds = vision.clouds_that_may_see()
+    if len(clouds) < 2:
+        return {"provider": found["provider"], "local": False}
+    return {"provider": "/".join(vision.provider_label(name) for name in clouds), "local": False}
 
 
 def look(question: str, broker: CameraBroker | None = None) -> dict:
@@ -192,9 +199,10 @@ def look(question: str, broker: CameraBroker | None = None) -> dict:
     from core import vision
     broker = broker or BROKER
     question = " ".join(str(question or "").split())[:MAX_QUESTION_CHARS]
-    if not vision.candidates(prefer_local=True):
+    seen_by = vision.status(prefer_local=True)
+    if not seen_by["available"]:
         return {"ok": False, "success": False, "status": "unavailable",
-                "error": "no_vision_model", "message": vision.no_model_message()}
+                "error": seen_by["error"], "message": seen_by["message"]}
     shot = broker.request(question)
     if not shot.get("ok"):
         error = shot.get("error") or "failed"
@@ -220,7 +228,7 @@ def look(question: str, broker: CameraBroker | None = None) -> dict:
         return {"ok": False, "success": False,
                 "status": "unavailable" if result.get("error") == "no_vision_model" else "failed",
                 "error": result.get("error") or "vision_failed", "message": result.get("message") or ""}
-    where = "no teu PC" if result.get("local") else f"com {result.get('provider')}"
+    where = "no teu PC" if result.get("local") else f"com {vision.provider_label(result.get('provider'))}"
     return {"ok": True, "success": True, "status": "seen",
             "message": f"Vi pela câmara do telemóvel ({where}). A foto não foi guardada.",
             "text": result["text"], "provider": result.get("provider"),

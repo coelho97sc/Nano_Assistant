@@ -20,6 +20,31 @@ versioning policy.
 
 ## [Unreleased]
 
+### Fixed — seeing works again when a provider retires its models (2026-12-23)
+- **Root cause:** `core/vision.py` named its cloud models in the code. Groq
+  switched both of its two off (Llama 4 Maverick on 2026-03-09, Llama 4 Scout
+  on 2026-07-17) and Google switched Gemini 2.0 Flash off (2026-06-01). A
+  person with only a Groq key could not use "look at the screen with AI", phone
+  camera photos or attached images, and was told to "try again in a moment".
+- Vision models are now chosen from **the account's own model list**, as chat
+  does. Mistral says which models read images; Groq and Google do not, so name
+  patterns choose only among the models the account lists. Lists are kept for
+  15 minutes.
+- A model that is gone, or that takes no images, is set aside until NANO closes
+  (per key), the real cause goes to the log, and the next model or provider
+  allowed by AUTO/CLOUD/LOCAL is asked. In LOCAL no cloud is contacted, not
+  even for its list.
+- **Honest messages** in English and Portuguese: no vision model, no internet,
+  key refused, request refused and temporary error each have their own. "Try
+  again in a moment" is only said when trying again can help.
+- The approval card for the screen names who receives the picture ("Groq. If it
+  fails: Google."), and the phone's camera card names every cloud the photo may
+  reach. Before, AUTO could send the photo to a second one the card did not name.
+- A provider that stalls no longer uses up the whole wait: 40 s per cloud, 90 s
+  per picture. Models that think first have room left for the answer.
+- Tests in `tests/test_vision.py` (one over real sockets) and
+  `tests/test_phone_camera.py`. No real key was used.
+
 ### Added — Nubi, the mascot (2026-11-26)
 - **Nubi**, a small white-and-blue cloud with a face, chosen by Simão from
   three proposals. She replaces the N mark on the island (resting pill and the

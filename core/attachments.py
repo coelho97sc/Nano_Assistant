@@ -210,7 +210,7 @@ def prepare(files: list[dict], *, question: str | None = None) -> list[dict]:
             result = vision.describe(data, str(entry.get("mime") or "image/png"),
                                      question=question, prefer_local=bool(entry.pop("camera", False)))
             if result.get("ok"):
-                where = tr("no teu PC") if result.get("local") else str(result.get("provider"))
+                where = tr("no teu PC") if result.get("local") else vision.provider_label(result.get("provider"))
                 entry["text"] = (tr("Descrição da imagem feita por um modelo de visão ({where}):",
                                     where=where) + "\n" + result["text"])
                 entry["vision"] = {"provider": result.get("provider"), "model": result.get("model")}
