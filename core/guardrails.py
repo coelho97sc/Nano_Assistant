@@ -8,6 +8,7 @@ import threading
 from typing import Any, Awaitable, Callable
 
 from core import capabilities
+from core.i18n import tr
 
 logger = logging.getLogger("nano.guardrails")
 
@@ -53,6 +54,9 @@ UNATTENDED_AFTER_TRUSTED_ONLY: dict[str, str] = {
     "routine_save": "Vou guardar uma rotina que poderás ativar mais tarde. Confirmas?",
     "routine_run": "Vou executar uma das tuas rotinas. Confirmas?",
 }
+
+#: Tools that send something to an address instead of opening it.
+ADDRESS_SENDERS = frozenset({"iot_command", "phone_notify"})
 
 ALWAYS_CONFIRM = {
     "system_delete_file",
@@ -126,11 +130,35 @@ class GuardrailsEngine:
             if not plan["ok"]:
                 return False
             message = task_plan_plugin.describe(plan)
+        return await self._ask(tool_name, message, {"tool": tool_name, "args": args})
+
+    async def ask_address(self, tool_name: str, args: dict, addresses: list[str]) -> bool:
+        """Ask before NANO uses an address nobody gave it, in a conversation
+        that holds external content (core/external_caution.py).
+
+        ``addresses`` are shown whole: on the card's target line, which every
+        screen shows in full, and in the message.
+        """
+        target = "\n".join(addresses)
+        if tool_name in ADDRESS_SENDERS:
+            action = tr("ENVIAR PARA UM ENDEREÇO QUE NÃO VEIO DE TI")
+        elif tool_name == "routine_save":
+            action = tr("GUARDAR UM ENDEREÇO QUE NÃO VEIO DE TI")
+        else:
+            action = tr("ABRIR UM ENDEREÇO QUE NÃO VEIO DE TI")
+        why = tr("Esta conversa tem conteúdo de fora (uma página, um ficheiro ou um documento). "
+                 "Este endereço não foi escrito por ti nem veio da pesquisa, e um endereço pode "
+                 "levar dados teus lá dentro. Autoriza só se o reconheces.")
+        return await self._ask(tool_name, f"{action}\n{target}\n{why}", {
+            "tool": tool_name, "args": args, "kind": "external_address", "action": action,
+            "target": target, "scope": tr("Só desta vez"), "preview": {"note": why}})
+
+    async def _ask(self, tool_name: str, message: str, meta: dict) -> bool:
         if self._confirm_callback is None:
             logger.error("Guardrail sem callback — operação bloqueada")
             return False
         try:
-            return await asyncio.wait_for(self._confirm_callback(message, {"tool": tool_name, "args": args}), timeout=60)
+            return await asyncio.wait_for(self._confirm_callback(message, meta), timeout=60)
         except asyncio.TimeoutError:
             logger.warning("Timeout no guardrail '%s'", tool_name)
             return False

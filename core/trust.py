@@ -50,6 +50,8 @@ UNTRUSTED_OUTPUT_CAPABILITIES = frozenset({
     "phone.camera.look",
     # Documents the user indexed were written by someone else.
     "nano.documents.read",
+    # What was copied may come from a page or a message.
+    "pc.clipboard.read",
     "browser.read",
     "browser.interact",
     "browser.submit",

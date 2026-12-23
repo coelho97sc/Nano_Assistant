@@ -167,9 +167,9 @@ def _apply_tts_voice() -> str:
 
 _apply_tts_voice()
 voice = VoiceEngine(CONFIG.get("voice", {}))
-# In LOCAL mode the model runs on this PC; "auto" then prefers the offline
-# voice too, when it is installed (core/speech_engines.py). Read live: brain
-# is created further down.
+# In LOCAL mode the model runs on this PC, and so does the voice: only the
+# offline ones are used (core/speech_engines.py). Read live: brain is created
+# further down.
 voice.tts_provider.local_mode = lambda: getattr(globals().get("brain"), "provider_mode", "AUTO") == "LOCAL"
 # The key the user saved in Settings wins over anything in the environment.
 # secret_store.get_secret() already implements exactly this precedence (the
@@ -3259,13 +3259,13 @@ def _local_voice_ready(_model: str = "") -> None:
 
 def _warm_local_voice() -> None:
     """Load the offline voice in the background when it will be used first
-    (chosen, or "auto" in LOCAL mode), so the first answer does not wait."""
+    (chosen, or LOCAL mode), so the first answer does not wait."""
     provider = voice.tts_provider
     try:
         request = provider.request()
     except Exception:
         return
-    if request.engine != "local" and not (request.engine == "auto" and request.local_mode):
+    if provider.chain.order(request)[:1] != ["local"]:
         return
     engine = provider.chain.engines.get("local")
     if isinstance(engine, speech_engines.LocalEngine):
@@ -3351,13 +3351,18 @@ def preview_voice(engine: str = "") -> dict:
         logger.warning("Exemplo de voz falhou: %s", type(exc).__name__)
         spoke = False
     used = provider.chain.last_engine
-    wanted = request.engine
+    # What NANO meant to use: in LOCAL mode an online choice is set aside, and
+    # "the chosen voice did not answer" would be false.
+    wanted = "auto" if request.engine not in provider.chain.order(request) else request.engine
     return {
         "ok": spoke,
         "engine": used,
         "voice": provider.chain.last_voice,
         "fellBack": bool(spoke and wanted != "auto" and used and used != wanted),
-        "detail": "" if spoke else tr("Nenhuma voz conseguiu falar. Verifica a ligação à internet ou instala a voz offline."),
+        "detail": "" if spoke else (
+            tr("No modo Local o NANO só usa vozes deste PC, e nenhuma conseguiu falar. Instala a voz offline.")
+            if request.local_mode else
+            tr("Nenhuma voz conseguiu falar. Verifica a ligação à internet ou instala a voz offline.")),
         "status": provider.chain.status(request),
     }
 
@@ -4018,6 +4023,7 @@ def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str):
             # between them -- a spoken question and its answer must not end up
             # in two different conversations.
             owner = memory_stack.ensure_active()
+            _mark_thread_if_external(owner)
             memory_stack.record_user_message(user_text, conversation_id=owner,
                                              metadata={"source": "voice"})
             # A spoken answer came from a provider too, and reopening the thread
@@ -4749,6 +4755,18 @@ def _should_speak(source: str) -> bool:
     return bool(voice_cfg.get("typed_chat_tts", False))
 
 
+def _mark_thread_if_external(owner: str | None) -> None:
+    """Write the last turn's external-content mark to the thread it is stored in."""
+    was_external = getattr(brain, "turn_was_external", None)
+    if not (memory_stack.ready and owner and callable(was_external) and was_external()):
+        return
+    try:
+        memory_stack.conversations.mark_external(owner)
+    except Exception:
+        # The answer is already on screen and must still be stored.
+        logger.exception("Não foi possível marcar a conversa com conteúdo externo")
+
+
 async def _process_message(user_text: str, msg_id: str | None = None,
                            blocking_tts: bool = False, source: str = "text",
                            conversation_id: str | None = None,
@@ -4808,6 +4826,9 @@ async def _process_message(user_text: str, msg_id: str | None = None,
             else:
                 full_response += token
                 _emit_stream_chunk(msg_id, token)
+        # The thread this turn is stored in, even if another one was opened
+        # between Enter and the first token (core/external_caution.py).
+        _mark_thread_if_external(owner)
         rate_limit = (getattr(brain, "last_metadata", {}) or {}).get("rate_limited") or None
         if rate_limit:
             # A 429 is a state the UI shows in its own affordance, not a wall

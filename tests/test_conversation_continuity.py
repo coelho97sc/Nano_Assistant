@@ -319,6 +319,32 @@ def test_a_spoken_turn_keeps_its_question_and_its_answer_in_one_thread(wired):
     assert _roles(stack, b) == [], "a spoken turn was split across two conversations"
 
 
+@pytest.mark.parametrize("spoken", [True, False])
+def test_the_thread_that_keeps_the_answer_keeps_the_external_mark(wired, spoken):
+    """Another thread was opened during the turn: the answer, which may repeat
+    what a page said, is stored there, so the mark goes there too."""
+    main, stack, monkeypatch = wired
+    a, _b = _two_threads(stack)
+    brain = GatedBrain()
+    brain.gate.set()
+    brain.turn_was_external = lambda: True
+    monkeypatch.setattr(main, "brain", brain)
+    if spoken:
+        main._emit_voice_exchange("voice-1", "lê a página", "diz que chove")
+    else:
+        asyncio.run(main._process_message("lê a página", msg_id="t"))
+    assert stack.conversations.get(a)["metadata"]["external_content"] is True
+
+    # A mark that cannot be saved never costs the answer.
+    def broken(_thread):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(stack.conversations, "mark_external", broken)
+    before = len(_roles(stack, a))
+    asyncio.run(main._process_message("outra", msg_id="t2"))
+    assert len(_roles(stack, a)) == before + 2
+
+
 # ================================================================== baseline
 
 def test_an_undisturbed_turn_is_still_stored_in_order_exactly_once(wired):

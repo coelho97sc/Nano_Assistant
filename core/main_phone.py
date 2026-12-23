@@ -87,7 +87,10 @@ def _mobile_confirm_listener(phase: str, request_id: str, message, meta) -> bool
                     if not str(k).startswith("_") and not _SECRETISH.search(str(k))}
     for key in ("_task_id", "_pc_target"):
         meta.pop(key, None)
-    MOBILE.publish("on_confirm_request", request_id, str(message or "")[:600], meta)
+    # An address has to be readable to its end (core/external_caution.py
+    # refuses the ones that are too long to show).
+    limit = 6000 if meta.get("kind") == "external_address" else 600
+    MOBILE.publish("on_confirm_request", request_id, str(message or "")[:limit], meta)
     return True
 
 

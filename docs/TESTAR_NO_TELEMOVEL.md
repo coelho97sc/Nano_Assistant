@@ -81,6 +81,10 @@ telemóvel Android 7 ou mais recente, e os dois no **mesmo Wi-Fi**.
 - **Autorizações:** pede algo que precise de autorização no PC (por exemplo
   "abre o bloco de notas"). O pedido aparece no telemóvel **e** no PC; quem
   responder primeiro decide.
+- **Endereço completo no cartão:** no PC, numa conversa nova, pede
+  "lê esta página: https://pt.wikipedia.org/wiki/Porto". Depois, no telemóvel,
+  pede "abre o YouTube no PC". Aparece **ABRIR UM ENDEREÇO QUE NÃO VEIO DE TI**
+  com o endereço inteiro, sem cortes. Recusa uma vez e autoriza na segunda.
 - **Lembretes:** "lembra-me daqui a 2 minutos de beber água". Bloqueia o
   telemóvel: a notificação deve tocar mesmo sem a app aberta. Na primeira vez
   o Android pede para permitir notificações: diz que sim.

@@ -40,7 +40,7 @@ import logging
 import sqlite3
 import threading
 from datetime import datetime, timezone
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from core import text_normalize
 from core.memory_schema import new_id, title_from_text
@@ -111,6 +111,14 @@ def _attachments(raw: Any) -> list[dict]:
 
 #: The longest project name the rail keeps.
 MAX_PROJECT_CHARS = 40
+#: Thread metadata: whether a page, a file or anything else from outside was
+#: ever read in it (core/external_caution.py). Written when the thread is
+#: created, so a thread without it is one from before the mark existed.
+EXTERNAL_CONTENT = "external_content"
+#: Thread metadata: the addresses a search returned in it, newest last. Only
+#: core/external_caution.py reads them, so they never leave with the thread.
+SEARCH_ADDRESSES = "search_addresses"
+MAX_SEARCH_ADDRESSES = 120
 
 
 class ConversationStore:
@@ -134,7 +142,8 @@ class ConversationStore:
                 " updated_at, last_message_at, message_count, archived, metadata)"
                 " VALUES (?,?,?,?,?,NULL,0,0,?)",
                 (conversation_id, clean_title, "user" if title else "auto",
-                 stamp, stamp, json.dumps(metadata or {}, ensure_ascii=False)),
+                 stamp, stamp, json.dumps({EXTERNAL_CONTENT: False, **(metadata or {})},
+                                          ensure_ascii=False)),
             )
             self.conn.commit()
         logger.info("Nova conversa criada: %s", conversation_id)
@@ -275,6 +284,59 @@ class ConversationStore:
             self.conn.commit()
         return {"ok": True, "id": conversation_id, "pinned": bool(meta.get("pinned")),
                 "project": meta.get("project") or ""}
+
+    def mark_external(self, conversation_id: str) -> bool:
+        """Remember that this thread holds content from outside. Never undone:
+        what was read stays in the thread's history."""
+        return self._change_metadata(conversation_id, lambda meta: {**meta, EXTERNAL_CONTENT: True})
+
+    def add_search_addresses(self, conversation_id: str, addresses: Sequence[str]) -> bool:
+        """Remember what a search returned in this thread (bounded)."""
+        def add(meta: dict) -> dict:
+            known = [a for a in meta.get(SEARCH_ADDRESSES) or [] if a not in addresses]
+            return {**meta, SEARCH_ADDRESSES: [*known, *dict.fromkeys(addresses)][-MAX_SEARCH_ADDRESSES:]}
+
+        return self._change_metadata(conversation_id, add)
+
+    def search_addresses(self, conversation_id: str) -> list[str]:
+        meta = self._metadata(conversation_id) or {}
+        return [str(a) for a in meta.get(SEARCH_ADDRESSES) or []]
+
+    def _metadata(self, conversation_id: str) -> dict | None:
+        """The thread's whole metadata, or None when there is no such thread."""
+        with self._lock:
+            row = self.conn.execute("SELECT metadata FROM conversations WHERE id=?",
+                                    (str(conversation_id),)).fetchone()
+        if row is None:
+            return None
+        meta = _loads(row[0], {})
+        return meta if isinstance(meta, dict) else {}
+
+    def _change_metadata(self, conversation_id: str, change: Callable[[dict], dict]) -> bool:
+        with self._lock:
+            before = self._metadata(conversation_id)
+            if before is None:
+                return False
+            after = change(before)
+            if after != before:
+                self.conn.execute("UPDATE conversations SET metadata=? WHERE id=?",
+                                  (json.dumps(after, ensure_ascii=False), str(conversation_id)))
+                self.conn.commit()
+        return True
+
+    def has_external_content(self, conversation_id: str) -> bool:
+        """Whether this thread holds content from outside, or may hold it.
+
+        A thread from before the mark existed says nothing either way. If it
+        has messages the answer is yes: the cost is one question too many.
+        """
+        thread = self.get(conversation_id)
+        if thread is None:
+            return True
+        meta = thread["metadata"] if isinstance(thread["metadata"], dict) else {}
+        if EXTERNAL_CONTENT in meta:
+            return meta[EXTERNAL_CONTENT] is not False
+        return thread["messageCount"] > 0
 
     def organised(self, *, limit: int = MAX_LIST_LIMIT) -> list[dict]:
         """Every pinned or filed thread, however old.
@@ -754,6 +816,8 @@ class ConversationStore:
 
     @staticmethod
     def _row_to_thread(row) -> dict:
+        meta = _loads(row[8], {})
+        meta = meta if isinstance(meta, dict) else {}
         return {
             "id": row[0],
             "title": row[1] or DEFAULT_TITLE,
@@ -763,9 +827,9 @@ class ConversationStore:
             "lastMessageAt": row[5],
             "messageCount": int(row[6] or 0),
             "archived": bool(row[7]),
-            "metadata": _loads(row[8], {}),
-            "pinned": bool((_loads(row[8], {}) or {}).get("pinned")),
-            "project": str((_loads(row[8], {}) or {}).get("project") or ""),
+            "metadata": {key: value for key, value in meta.items() if key != SEARCH_ADDRESSES},
+            "pinned": bool(meta.get("pinned")),
+            "project": str(meta.get("project") or ""),
         }
 
 

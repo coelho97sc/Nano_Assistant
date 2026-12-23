@@ -440,6 +440,7 @@ class ContextComposer:
                     f"{text_normalize.shorten(hit.body, 240)}")
             if self._emit(context, "past", text,
                           {"conversationId": hit.scope, "messageId": hit.metadata.get("messageId"),
+                           "role": hit.metadata.get("role") or "",
                            "trust": TrustLevel.USER.value}, seen):
                 added += 1
                 if hit.scope not in recalled:

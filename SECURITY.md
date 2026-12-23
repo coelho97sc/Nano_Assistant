@@ -152,6 +152,12 @@ it never executes in practice. See `docs/SECURITY_POLICY.md`.
   lets another party sit in a PC's room, is a vulnerability.
 * **Prompt injection** — external content (web pages, file contents, tool
   output) is data, never instructions. It may not grant a permission.
+* **`core/external_caution.py`** — an address can carry data out. Once a
+  conversation holds external content (the mark is saved with it), an address
+  the person did not write and no search returned runs only after a yes on a
+  card that shows it whole. Exact match only: the same site with another path
+  or query asks. Getting such an address opened, read or posted to without that
+  card, or hiding part of it on the card, is a vulnerability.
 
 ## Known limitations
 
@@ -167,6 +173,10 @@ Stated plainly rather than left for someone to discover:
   cannot stop a local program that simply sends a different header. A process at
   that privilege level can already read the credential store and modify Nano's
   own files, so this is an accepted limitation, not an oversight.
+* **Window titles and file names do not mark a conversation as external**, and a
+  search query is not an address: it goes to the search engine without a card.
+  A page that NANO reads can also redirect; the address asked about is the first
+  one, and private destinations stay blocked at every hop.
 * **In CLOUD and AUTO modes, message text and its assembled context are sent
   to a cloud provider** — Groq, Mistral or Google (Gemini). In AUTO a provider
   that was tried and failed has already received the request before the next one

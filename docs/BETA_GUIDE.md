@@ -43,9 +43,9 @@ As chaves são protegidas por DPAPI no Windows. Uma falha de encriptação imped
 a gravação. O guia não ativa serviços nem concede permissões de PC Control.
 Ações sensíveis mantêm a cadeia política → permissão → executor → ferramenta.
 
-Cloud envia mensagens e contexto ao provedor usado. Local mantém a inferência
-no Ollama, mas respostas faladas usam Microsoft Edge TTS e enviam o texto a
-ler. Não existe envio automático de diagnósticos. Consulta [PRIVACY.md](../PRIVACY.md).
+Cloud envia mensagens e contexto ao provedor usado, e as respostas faladas usam
+Microsoft Edge TTS, que recebe o texto a ler. Local mantém a inferência no
+Ollama e só fala com as vozes do PC (a offline, se instalada, e a do Windows). Não existe envio automático de diagnósticos. Consulta [PRIVACY.md](../PRIVACY.md).
 
 ## Problemas comuns
 

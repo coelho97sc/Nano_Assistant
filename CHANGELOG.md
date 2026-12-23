@@ -20,6 +20,38 @@ versioning policy.
 
 ## [Unreleased]
 
+### Security — addresses, LOCAL voice and PDFs (2026-12-23)
+- **Addresses after outside content.** Opening or reading an address never
+  asked, so a page saying "open https://…?d=<your data>" was enough to carry
+  data out. Once a conversation holds content from outside, an address runs on
+  its own only when it is exactly one the person wrote or a search or deep
+  research returned. Any other waits for a yes on a card with the whole address,
+  for that one call. It covers opening, reading and price pages, webhooks, and
+  addresses inside a plan or a routine being saved; approving a plan does not
+  approve its addresses. Addresses too long to read on a card are refused.
+- **The caution stays.** "This holds outside content" was looked up in the
+  current turn only. It now belongs to the conversation, is saved with it and
+  survives other messages, a switch and a restart. Attachments, excerpts of
+  indexed documents (now fenced too), the clipboard, other people's calendar
+  events and NANO's answers recalled from another marked conversation also
+  count. Reminders, routines and plans use the same mark. Conversations from
+  before this change are treated as marked; a new one starts clean.
+- **LOCAL mode never uses an online voice.** Without the offline voice, or when
+  it failed, the text read aloud went to Microsoft. Now only the offline and the
+  Windows voices speak in LOCAL, whatever engine is chosen, also in "Ouvir" and
+  when the mode changes half way through a reply. The first-run guide, the
+  Privacy page and the documents say exactly this.
+- **pypdf 7.4.2** (was 6.x): CVE-2026-150312 and CVE-2026-150311 are fixed in
+  7.2.0, and 7.3.1 to 7.4.2 add more limits against files built to exhaust
+  memory. Newer than the lock's seven-day rule, so it is a stated exception in
+  `scripts/lock_python_deps.py`.
+- **Indexing a PDF has limits**, the same as attaching one: 15 MB and 60 pages,
+  plus 400 000 characters. It says when only the first pages were read, and why
+  a protected, damaged or scanned file could not be. The page count it reported
+  was wrong. The unlimited `pdfplumber` fallback is gone.
+- Tests: `tests/test_external_caution.py`, `tests/test_pdf_limits.py`,
+  `tests/test_speech_engines.py`.
+
 ### Fixed — seeing works again when a provider retires its models (2026-12-23)
 - **Root cause:** `core/vision.py` named its cloud models in the code. Groq
   switched both of its two off (Llama 4 Maverick on 2026-03-09, Llama 4 Scout

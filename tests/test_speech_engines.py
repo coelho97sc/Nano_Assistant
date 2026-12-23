@@ -157,14 +157,68 @@ def test_auto_never_includes_elevenlabs():
     assert chain.order(se.SpeechRequest(engine="elevenlabs")) == ["elevenlabs", "edge", "local", "windows"]
 
 
-def test_local_mode_puts_the_offline_voice_first_only_when_it_is_installed(monkeypatch):
-    local = se.LocalEngine()
-    chain = se.SpeechChain(engines={"edge": FakeEngine("edge"), "local": local, "windows": FakeEngine("windows")})
-    request = se.SpeechRequest(engine="auto", local_mode=True, language="pt-PT")
-    monkeypatch.setattr(local, "ready_for", lambda language: False)
-    assert chain.order(request) == ["edge", "local", "windows"]
-    monkeypatch.setattr(local, "ready_for", lambda language: True)
-    assert chain.order(request) == ["local", "edge", "windows"]
+@pytest.mark.parametrize("engine", se.ENGINES)
+def test_local_mode_only_ever_uses_the_voices_of_this_pc(engine):
+    """The text of a LOCAL conversation went to Microsoft when the offline
+    voice was missing, or failed, or an online engine was chosen."""
+    engines = [FakeEngine("edge"), FakeEngine("elevenlabs"), FakeEngine("local", ok=False),
+               FakeEngine("windows", ok=False)]
+    chain = chain_of(*engines)
+    request = se.SpeechRequest(engine=engine, local_mode=True)
+    assert set(chain.order(request)) == {"local", "windows"}
+    with pytest.raises(se.SynthesisError):
+        run(chain.synthesize("O meu segredo.", request))
+    assert engines[0].calls == engines[1].calls == []
+    # Outside LOCAL nothing changed.
+    assert chain.order(se.SpeechRequest(engine="auto")) == ["edge", "local", "windows"]
+
+
+def test_local_mode_keeps_a_chosen_offline_voice_first():
+    chain = chain_of(*(FakeEngine(n) for n in ("edge", "local", "windows")))
+    assert chain.order(se.SpeechRequest(engine="windows", local_mode=True)) == ["windows", "local"]
+    assert chain.order(se.SpeechRequest(engine="auto", local_mode=True)) == ["local", "windows"]
+
+
+def test_one_failure_of_the_only_voice_left_does_not_silence_nano():
+    # LOCAL, Windows chosen, no offline voice: "windows" is not last in the
+    # order, so after one failure it was skipped for 45 s and nothing spoke.
+    windows, local = FakeEngine("windows", ok=False), FakeEngine("local")
+    local.available = lambda: False
+    chain = chain_of(windows, local)
+    request = se.SpeechRequest(engine="windows", local_mode=True)
+    with pytest.raises(se.SynthesisError):
+        run(chain.synthesize("Olá.", request))
+    windows.ok = True
+    path, used = run(chain.synthesize("Olá.", request))
+    os.unlink(path)
+    assert used == "windows"
+
+
+def test_switching_to_local_in_the_middle_of_an_answer_stops_the_online_voice(monkeypatch):
+    from core import voice as voice_module
+
+    edge, windows = FakeEngine("edge"), FakeEngine("windows")
+    mode = {"local": False}
+    provider = voice_module.LocalTTSProvider({}, chain=chain_of(edge, windows), local_mode=lambda: mode["local"])
+
+    async def play(_path):
+        mode["local"] = True
+
+    monkeypatch.setattr(voice_module, "_play_audio_file", play)
+    text = " ".join(f"Esta é a frase número {n} de uma resposta comprida, com muitas palavras lá dentro, "
+                    "para dar mais do que um pedaço de voz e chegar ao fim sem pressa nenhuma mesmo." for n in range(8))
+    assert run(provider.speak(text)) is True
+    assert len(edge.calls) <= 2 and len(windows.calls) >= 1
+
+
+def test_an_unknown_mode_is_treated_as_local():
+    from core import voice as voice_module
+
+    def broken():
+        raise RuntimeError("no brain")
+
+    provider = voice_module.LocalTTSProvider({}, chain=chain_of(FakeEngine("edge")), local_mode=broken)
+    assert provider.request().local_mode is True
 
 
 def test_a_failing_engine_hands_over_to_the_next():
