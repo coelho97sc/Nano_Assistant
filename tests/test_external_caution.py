@@ -413,7 +413,8 @@ def test_addresses_are_found_as_people_write_them():
 
 def test_a_long_line_of_signs_costs_nothing():
     started = time.monotonic()
-    assert "https://a.pt/" in caution.addresses_in("https://a.pt/" + "_" * 50_000)
+    found = caution.addresses_in("https://a.pt/" + "_" * 50_000)
+    assert {"https://a.pt/"} <= set(found)  # one whole address of the list, not a piece of text
     assert time.monotonic() - started < 1.0
 
 
