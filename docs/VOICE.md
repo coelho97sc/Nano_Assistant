@@ -67,12 +67,12 @@ matters more than the slogan:
 | **Speech-to-text** | **Local.** `faster-whisper`, on this machine. There is no cloud STT path in the code: the runtime constructs `LocalSTTProvider` unconditionally. |
 | **Text-to-speech** | **Depends on the engine** (Settings → Voz → Voz do NANO). The default, `edge-tts`, sends the text to be spoken to **Microsoft's Edge voice service**. The **offline voice** (sherpa-onnx: Piper "dii" pt-PT, Kokoro English) and the **Windows voice** run on this PC and send nothing. **ElevenLabs**, only when chosen and with the person's own key, sends the text to ElevenLabs. |
 
-**With the default engine this applies in every mode, including LOCAL,** unless
-the offline voice is installed: in LOCAL mode, "Automática" then reads with the
-offline voice first and only falls back to Microsoft if it fails. "Local mode"
-refers to the language model. To keep speech on the PC always, choose
-"Voz offline natural" as the engine. Turn
-spoken replies off in Definições → Voz if you need silence on the wire. See
+**In LOCAL mode only the voices of this PC are used,** whatever engine is chosen:
+the offline voice, if installed, then the Windows one. If neither can speak, the
+reply is only written; it is never sent to Microsoft or ElevenLabs. The mode is
+read again for every piece of a long reply, so switching to LOCAL half way keeps
+the rest on the PC. In AUTO and CLOUD a failing engine, the offline one
+included, hands over to the next, which may be Microsoft. See
 [`../PRIVACY.md`](../PRIVACY.md).
 
 Audio itself is never uploaded: a recording is written to a unique temporary
@@ -187,9 +187,9 @@ speech is unavailable. Since 2026-11-24 it reads through the engine chain in
 | `elevenlabs` | ElevenLabs, online | the person's account | only when chosen; never an automatic fallback |
 | `windows` | this PC | free | System.Speech through a fixed PowerShell script; the last resort |
 
-"Automática" tries `edge`, then `local`, then `windows` (in LOCAL mode `local`
-first, when its voice for the language is on disk). A chosen engine goes first
-and the automatic order follows it. An engine that fails is skipped for 45 s
+"Automática" tries `edge`, then `local`, then `windows`. A chosen engine goes
+first and the automatic order follows it. In LOCAL mode the order is `local`
+then `windows` and nothing else (`OFFLINE_ORDER`). An engine that fails is skipped for 45 s
 (network), 15 min (quota) or 1 h (refused key), so offline sentences do not each
 wait for a time-out. A reply is spoken in pieces: the next piece is synthesised
 while the current one plays.
@@ -216,8 +216,7 @@ per second of speech, at the same loudness (RMS) as plain George. Plain
 **The class name is misleading and is kept for compatibility.** It is "local" in
 the sense that it runs in this process without a configured cloud account; the
 synthesis itself is performed by `edge-tts` against Microsoft's Edge voice
-service, so the text leaves the machine. This is the single most misunderstood
-fact about Nano's privacy posture, which is why it is repeated here and in
+service in AUTO and CLOUD, so there the text leaves the machine. See
 [`../PRIVACY.md`](../PRIVACY.md).
 
 ## Privacy
@@ -226,8 +225,8 @@ fact about Nano's privacy posture, which is why it is repeated here and in
   file and deleted immediately after transcription.
 - **Transcription is local.** `faster-whisper`, with no cloud STT path in the
   code.
-- **Spoken replies do leave the machine**, to Microsoft, in every mode. This is
-  the one exception and it is deliberate to state it loudly.
+- **Spoken replies do leave the machine** in AUTO and CLOUD, to Microsoft (or to
+  ElevenLabs, if chosen). In LOCAL mode they do not.
 - Permission checks are still enforced for anything a spoken instruction asks
   for: a voice turn goes through the same Brain and the same
   schema -> policy -> permission -> executor pipeline as typed input.
@@ -274,7 +273,8 @@ Use this flow when the local environment is configured:
 
 1. Ensure PyAudio and a microphone are available.
 2. Enable voice in the config.
-3. Decide whether spoken replies should be on — they send text to Microsoft.
+3. Decide whether spoken replies should be on — outside LOCAL mode they send
+   text to Microsoft.
 4. Start the app.
 5. Trigger a short session manually through the runtime or wake-word flow.
 6. Say a short command such as: "Nano, que horas são?"

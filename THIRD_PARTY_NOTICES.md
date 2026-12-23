@@ -123,7 +123,7 @@ become part of a shipped build.
 | `SpeechRecognition` | — | **NOT INSTALLED — verify before shipping** |
 | `beautifulsoup4` | — | **NOT INSTALLED — verify before shipping** |
 | `Pillow` | — | **NOT INSTALLED — verify before shipping** |
-| `pypdf` | — | **NOT INSTALLED — verify before shipping** |
+| `pypdf` | 7.4.2 | BSD-3-Clause |
 | `playwright` | — | **NOT INSTALLED — verify before shipping** |
 | `google-api-python-client` | 2.200.0 | Apache-2.0 |
 | `google-auth-oauthlib` | 1.4.1 | Apache-2.0 |

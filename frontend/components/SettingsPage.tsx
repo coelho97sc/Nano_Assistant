@@ -1398,11 +1398,12 @@ export default function SettingsPage({
                 <br /><br />{t("No modo Automático ou Cloud, o texto das tuas mensagens é enviado ao fornecedor na nuvem que escolheste (Groq, Google Gemini ou Mistral) para gerar a resposta. No modo Local, o texto das mensagens não sai do computador.")}</p>
             </Panel>
 
-            {/* Stated separately and plainly because it is the one thing that
-                leaves the machine REGARDLESS of provider mode. Saying "no modo
-                Local nada sai do computador" without this would be false. */}
-            <Panel title={t("Resposta falada")} action={<Badge tone="info">{t("sai do computador")}</Badge>}>
-              <p className="muted" style={{ fontSize: 13, lineHeight: 1.7 }}>{tj("Quando o NANO lê uma resposta em voz alta, usa o serviço de voz da Microsoft ({0}). O {1} é enviado à Microsoft para gerar o áudio — {2}.", { 0: <code>edge-tts</code>, 1: <strong>{t("texto que vai ser lido")}</strong>, 2: <strong>{t("em qualquer modo, incluindo Local")}</strong> })}
+            {/* Stated separately because the voice is a second service: the
+                text read goes to it. In Local mode only the voices of this PC
+                speak (core/speech_engines.py), so nothing is sent. */}
+            <Panel title={t("Resposta falada")}
+                   action={<Badge tone="info">{providers?.mode === "LOCAL" ? t("fica no computador") : t("sai do computador")}</Badge>}>
+              <p className="muted" style={{ fontSize: 13, lineHeight: 1.7 }}>{tj("Nos modos Automático e Cloud, a voz normal do NANO é a da Microsoft ({0}): o {1} é enviado para gerar o áudio (à ElevenLabs, se a escolheres). No modo Local, {2}.", { 0: <code>edge-tts</code>, 1: <strong>{t("texto que vai ser lido")}</strong>, 2: <strong>{t("só falam as vozes deste PC e nada é enviado")}</strong> })}
               </p>
               <div style={{ height: 8 }} />
               <MetricRow
@@ -1410,11 +1411,12 @@ export default function SettingsPage({
                 value={
                   <StatusIndicator
                     state={voice.ttsEnabled ? "READY" : "DISABLED"}
-                    label={voice.ttsEnabled ? t("ativa — o texto lido é enviado") : t("desligada — nada é enviado")}
+                    label={!voice.ttsEnabled ? t("desligada — nada é enviado")
+                      : providers?.mode === "LOCAL" ? t("ativa — só com as vozes deste PC") : t("ativa — o texto lido é enviado")}
                   />
                 }
               />
-              <p className="dim" style={{ fontSize: 11, marginTop: 8, lineHeight: 1.6 }}>{t("Para que nada saia do computador, desliga a resposta falada em Definições → Voz. A transcrição do que dizes (Whisper) continua a ser feita localmente e nunca é enviada.")}</p>
+              <p className="dim" style={{ fontSize: 11, marginTop: 8, lineHeight: 1.6 }}>{t("Para que o texto lido nunca saia do computador, usa o modo Local ou desliga a resposta falada em Definições → Voz. A transcrição do que dizes (Whisper) continua a ser feita localmente e nunca é enviada.")}</p>
             </Panel>
 
             {/* Off by default. The text it reads goes to the model, which is

@@ -184,7 +184,7 @@ conversas fica à esquerda, e a cápsula de voz funciona fora da janela principa
 | **Conversas** | Threads reais: criar, abrir, renomear, apagar uma ou várias |
 | **Memória** | Memória de longo prazo com extração determinística e recuperação (RAG), e lembrança de conversas antigas (M3) |
 | **Second Brain** | Nós e relações derivados das memórias ativas, num grafo 3D |
-| **Voz** | Hotkey global e "Ei Nano", STT local com faster-whisper, voz Microsoft, voz offline (Piper/Kokoro, com a voz inglesa "mordomo" calma e elegante) ou ElevenLabs, nunca calado |
+| **Voz** | Hotkey global e "Ei Nano", STT local com faster-whisper, voz Microsoft, voz offline (Piper/Kokoro, com a voz inglesa "mordomo" calma e elegante) ou ElevenLabs; no modo LOCAL só vozes do PC |
 | **Ilha do NANO** | Modo ambiente no topo do ecrã: estado da voz, música, volume, lembretes e aprovações |
 | **Nubi, a mascote** | Uma pequena nuvem com cara na ilha, no chat e no modo de voz: ouve, pensa e sorri com o estado real do NANO (desligável) |
 | **Proativo** | Resumo da manhã com o tempo, avisos do PC, sugestões e rotinas com hora, com um filtro anti-incómodo |
@@ -410,11 +410,11 @@ pista de vocabulário para nomes importantes do ecossistema Nano.
 
 ### Text-to-speech
 
-As respostas faladas usam o serviço de voz **Edge da Microsoft**. Isto vale em
-**todos os modos, incluindo LOCAL**: o texto a ser lido sai da máquina para ser
-convertido em áudio. "Local" refere-se ao modelo de linguagem, não a silêncio
-total de rede. Desliga as respostas faladas em Definições → Voz se quiseres que
-nada saia. Ver [PRIVACY.md](PRIVACY.md).
+Nos modos **AUTO** e **CLOUD**, a voz normal é a **Edge da Microsoft**: o texto a
+ser lido sai da máquina para ser convertido em áudio. No modo **LOCAL** só falam
+as vozes deste PC (a voz offline, se instalada, e depois a do Windows), mesmo
+que esteja escolhida uma voz online; se nenhuma conseguir falar, a resposta fica
+só escrita. Ver [PRIVACY.md](PRIVACY.md).
 
 ### A ilha do NANO (Modo ambiente)
 

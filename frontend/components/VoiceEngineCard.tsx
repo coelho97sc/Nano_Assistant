@@ -148,11 +148,11 @@ export default function VoiceEngineCard() {
       )}
 
       <Field label={t("Motor de voz")}
-             hint={engine === "auto"
-               ? (data.localMode && pack.ready
-                 ? t("Modo local: usa a voz offline primeiro, para nada sair do PC.")
-                 : t("Microsoft online primeiro; sem internet, a voz offline (se instalada) e depois a do Windows."))
-               : undefined}>
+             hint={data.localMode
+               ? t("Modo Local: só falam as vozes deste PC (a offline, se instalada, e a do Windows). As vozes online voltam quando mudares de modo.")
+               : engine === "auto"
+                 ? t("Microsoft online primeiro; sem internet, a voz offline (se instalada) e depois a do Windows.")
+                 : undefined}>
         <select className="select" value={engine}
                 onChange={(e) => { void update("tts_engine", e.target.value); }}>
           {data.engines.map((option) => (

@@ -602,7 +602,7 @@ class LocalTTSProvider(TextToSpeechProvider):
         super().__init__(config)
         self.chain = chain or speech_engines.SpeechChain()
         #: Whether the AI mode is LOCAL (set by core/main.py). In LOCAL mode
-        #: "auto" prefers the offline voice when it is installed.
+        #: only the voices of this PC speak (core/speech_engines.py).
         self.local_mode = local_mode or (lambda: False)
         self._generation = 0
         self.refresh()
@@ -612,12 +612,23 @@ class LocalTTSProvider(TextToSpeechProvider):
         self.online = self.chain.available()
         return self.online
 
-    def request(self) -> "speech_engines.SpeechRequest":
+    def _is_local(self) -> bool:
         try:
-            local = bool(self.local_mode())
+            return bool(self.local_mode())
         except Exception:
-            local = False
-        return speech_engines.SpeechRequest.from_config(self.config, local_mode=local)
+            # Unknown is treated as LOCAL: the text stays on this PC.
+            logger.warning("could not read the AI mode; using offline voices", exc_info=True)
+            return True
+
+    def request(self) -> "speech_engines.SpeechRequest":
+        return speech_engines.SpeechRequest.from_config(self.config, local_mode=self._is_local())
+
+    def _synthesis(self, piece: str, request: "speech_engines.SpeechRequest") -> "asyncio.Task":
+        # The mode is read again for every piece: switching to LOCAL in the
+        # middle of a long answer keeps the rest of it on this PC.
+        if self._is_local():
+            request.local_mode = True
+        return asyncio.ensure_future(self.chain.synthesize(piece, request))
 
     def status(self) -> dict:
         payload = super().status()
@@ -636,7 +647,7 @@ class LocalTTSProvider(TextToSpeechProvider):
         pieces = speech_engines.split_for_speech(text) or [text.strip()]
         generation = self._generation
         spoke = False
-        pending: asyncio.Task | None = asyncio.ensure_future(self.chain.synthesize(pieces[0], request))
+        pending: asyncio.Task | None = self._synthesis(pieces[0], request)
         try:
             for index in range(len(pieces)):
                 try:
@@ -652,7 +663,7 @@ class LocalTTSProvider(TextToSpeechProvider):
                     raise ProviderError(str(exc)) from exc
                 pending = None
                 if index + 1 < len(pieces) and generation == self._generation:
-                    pending = asyncio.ensure_future(self.chain.synthesize(pieces[index + 1], request))
+                    pending = self._synthesis(pieces[index + 1], request)
                 try:
                     if generation != self._generation:
                         break  # stopped while this piece was being made

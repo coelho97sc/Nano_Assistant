@@ -26,10 +26,14 @@ Four engines behind one interface (:class:`Engine`), tried in order by a
                 but always there: the last resort, so NANO is never mute.
 
 The person picks the engine in Settings → Voz (``tts_engine``). "auto" is the
-default: Edge first, then the local voice, then Windows. In LOCAL mode (the
-model runs on this PC) "auto" puts the local voice FIRST when it is installed,
-so a local conversation stays local. A chosen engine always comes first and
-the automatic order follows it, so a failure is never silence.
+default: Edge first, then the local voice, then Windows. A chosen engine
+always comes first and the automatic order follows it, so a failure is never
+silence.
+
+In LOCAL mode (the model runs on this PC) only the voices of this PC are used,
+``local`` and then ``windows``, whatever engine is chosen: the text of a local
+conversation is never sent to Microsoft or ElevenLabs. If neither can speak,
+the answer stays on screen. The chosen online voice returns with the mode.
 
 An engine that fails is skipped for a while (``cooldown``): offline, every
 sentence would otherwise wait for Edge to time out before falling back.
@@ -61,7 +65,8 @@ ENGINES = ("auto", "edge", "local", "elevenlabs", "windows")
 DEFAULT_ENGINE = "auto"
 #: "auto" never includes ElevenLabs: it is paid, so only a choice turns it on.
 AUTO_ORDER = ("edge", "local", "windows")
-AUTO_ORDER_LOCAL_MODE = ("local", "edge", "windows")
+#: The voices that never send the text anywhere: the only ones in LOCAL mode.
+OFFLINE_ORDER = ("local", "windows")
 
 #: Speed in percent, as Settings shows it (-30 … +30).
 MIN_SPEED, MAX_SPEED = -30, 30
@@ -626,15 +631,11 @@ class SpeechChain:
         self.last_fallback_reason = ""
 
     def order(self, request: SpeechRequest) -> list[str]:
-        auto = AUTO_ORDER_LOCAL_MODE if request.local_mode else AUTO_ORDER
-        if request.local_mode and request.engine == "auto":
-            local = self.engines.get("local")
-            # Only when the voice for THIS language is on disk; otherwise Edge
-            # stays first, exactly as before.
-            if not (isinstance(local, LocalEngine) and local.ready_for(request.language)):
-                auto = AUTO_ORDER
+        follow = OFFLINE_ORDER if request.local_mode else AUTO_ORDER
         first = [request.engine] if request.engine in self.engines else []
-        ordered = first + [name for name in auto if name not in first]
+        if request.local_mode:
+            first = [name for name in first if name in OFFLINE_ORDER]
+        ordered = first + [name for name in follow if name not in first]
         return [name for name in ordered if name in self.engines]
 
     def available(self) -> bool:
@@ -674,12 +675,13 @@ class SpeechChain:
         """``(audio path, engine id)``. Raises SynthesisError when every engine failed."""
         errors: list[str] = []
         names = self.order(request)
-        for index, name in enumerate(names):
+        usable = [name for name in names if self._safe_available(self.engines[name])]
+        # Every engine that could speak is cooling down: one of them is tried
+        # anyway, because silence is worse than another wait.
+        last_resort = usable[-1:] if all(self._cooling(name) for name in usable) else []
+        for name in usable:
             engine = self.engines[name]
-            # A cooling engine is skipped, unless it is the last one there is.
-            if self._cooling(name) and index < len(names) - 1:
-                continue
-            if not self._safe_available(engine):
+            if self._cooling(name) and name not in last_resort:
                 continue
             try:
                 path = await engine.synthesize(text, request)
@@ -760,7 +762,7 @@ def split_for_speech(text: str) -> list[str]:
 __all__ = [
     "AUTO_ORDER", "DEFAULT_ELEVENLABS_MODEL", "DEFAULT_ELEVENLABS_VOICE", "DEFAULT_ENGINE",
     "DEFAULT_LOCAL_VOICE", "ELEVENLABS_MODELS", "ENGINES", "EdgeEngine", "ElevenLabsEngine", "Engine",
-    "KEYS", "LOCAL_VOICES", "LocalEngine", "SpeechChain", "SpeechRequest", "SynthesisError",
+    "KEYS", "LOCAL_VOICES", "LocalEngine", "OFFLINE_ORDER", "SpeechChain", "SpeechRequest", "SynthesisError",
     "WindowsEngine", "local_voice_for", "local_voice_options", "parse_speed", "split_for_speech",
     "valid_setting", "write_wav",
 ]

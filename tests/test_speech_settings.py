@@ -86,3 +86,21 @@ def test_removing_the_key_leaves_elevenlabs(main, monkeypatch):
 
 def test_preview_refuses_an_unknown_engine(main):
     assert main.preview_voice("gemini")["error"] == "invalid_engine"
+
+
+def test_in_local_mode_the_preview_uses_this_pc_and_does_not_blame_the_chosen_voice(main, monkeypatch):
+    provider = main.voice.tts_provider
+    asked: list[str] = []
+
+    async def speak(_text, *, request=None):
+        asked.extend(provider.chain.order(request))
+        provider.chain.last_engine, provider.chain.last_voice = "windows", "Windows"
+        return True
+
+    monkeypatch.setattr(provider, "speak", speak)
+    monkeypatch.setattr(provider, "refresh", lambda: True)
+    monkeypatch.setattr(provider, "online", True)
+    monkeypatch.setattr(provider, "local_mode", lambda: True)
+    result = main.preview_voice("edge")
+    assert result["ok"] and result["engine"] == "windows" and result["fellBack"] is False
+    assert set(asked) == {"local", "windows"}

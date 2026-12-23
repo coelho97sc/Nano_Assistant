@@ -35,12 +35,14 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 import time
 from typing import AsyncIterator, Any, NamedTuple
 import httpx
 from groq import AsyncGroq, DefaultAsyncHttpxClient
 from core import clarification
 from core.brain_tasks import TaskChains
+from core.external_caution import ExternalCaution
 from core import reminder_intent
 from core.i18n import tr
 from core import i18n
@@ -52,7 +54,7 @@ from core.guardrails import UNATTENDED_AFTER_TRUSTED_ONLY, GuardrailsEngine
 from core.memory import MemoryEngine
 from core.model_router import ModelRouter, PrivacyLevel, TaskType
 from core import (capabilities, google_provider, http_tls, mistral_provider, model_selection,
-                  provider_failures, provider_status, providers, schema_validation)
+                  provider_failures, provider_status, providers, schema_validation, text_normalize)
 from core.trust import TRUST_BOUNDARY_SYSTEM_RULES, TrustLevel, wrap_untrusted
 
 logger = logging.getLogger("nano.brain")
@@ -378,7 +380,7 @@ def _simulated_groq_failure() -> None:
     raise SimulatedGroqFailure(status, headers)
 
 
-class Brain(TaskChains):
+class Brain(TaskChains, ExternalCaution):
     def __init__(self, api_key: str, guardrails: GuardrailsEngine, memory: MemoryEngine, config: dict | None = None, permission_manager: Any | None = None, tool_executor: Any | None = None, memory_stack: Any | None = None):
         cfg = config if config is not None else load_config()
         mem_cfg, local_cfg = cfg.get("memory") or {}, cfg.get("local") or {}
@@ -632,6 +634,7 @@ class Brain(TaskChains):
         backlog.
         """
         self.conversation = []
+        thread_id, rows = conversation_id, []
         try:
             if self.memory_stack is not None and getattr(self.memory_stack, "ready", False):
                 thread_id = conversation_id or self.memory_stack.ensure_active()
@@ -653,12 +656,15 @@ class Brain(TaskChains):
                 while self.conversation and self.conversation[0]["role"] != "user":
                     self.conversation.pop(0)
             else:
-                self.conversation = list(self.memory.get_context_window(
+                rows = list(self.memory.get_context_window(
                     self.history_messages, self.max_history_chars))
+                self.conversation = list(rows)
         except Exception as exc:
             logger.error("Falha ao carregar histórico: %s", exc)
             self.conversation = []
             return 0
+        finally:
+            self._load_caution(thread_id, rows)
         self._trim_conversation()
         return len(self.conversation)
 
@@ -764,14 +770,30 @@ class Brain(TaskChains):
             self.last_context_meta = {"error": "compose_failed"}
             return ""
         self.last_context_meta = context.as_metadata()
+        if self._recalled_external(context):
+            self._mark_external()
         rendered = context.render()
         return f"\n\n{rendered}" if rendered else ""
 
-    async def _rag_block(self, user_message: str) -> str:
+    async def _rag_block(self, user_message: str, *, action: bool = False) -> str:
+        """Excerpts of the person's documents that are about this message.
+
+        The search matches ANY word, so "abre o youtube para mim" found every
+        document with "para" in it. Common words are left out, and a request to
+        DO something needs two of its words in the excerpt: an unrelated one
+        would also mark the conversation as holding external content.
+        """
         if not self.rag_enabled or len(user_message.strip()) < 8:
             return ""
+        wanted = {text_normalize.normalize(word): word for word in re.findall(r"\w+", user_message)}
+        wanted = {plain: word for plain, word in wanted.items()
+                  if len(plain) > 1 and plain not in text_normalize.STOP_WORDS}
+        if not wanted:
+            return ""
+        needed = min(len(wanted), 2 if action else 1)
         try:
-            results = await asyncio.to_thread(self.memory.search_documents, user_message, self.rag_results)
+            results = await asyncio.to_thread(
+                self.memory.search_documents, " ".join(wanted.values()), self.rag_results)
         except Exception as exc:
             logger.debug("RAG indisponível: %s", exc)
             return ""
@@ -783,9 +805,18 @@ class Brain(TaskChains):
                 break
             text = text[:remaining]
             source = (res.get("metadata") or {}).get("filename", "documento")
+            found = re.findall(r"[^\W_]+", text_normalize.normalize(f"{source} {res.get('text')}"))
+            if len(wanted.keys() & set(found)) < needed:
+                continue
             chunks.append(f"[{source}] {text}")
             used += len(text)
-        return "\n\nExcertos relevantes dos documentos:\n" + "\n".join(chunks) if chunks else ""
+        if not chunks:
+            return ""
+        # Documents the person indexed were written by somebody else: fenced
+        # like a page, and the conversation is marked like after reading one.
+        self._mark_external()
+        return "\n\nExcertos relevantes dos documentos:\n" + wrap_untrusted(
+            "\n".join(chunks), source="documents")
 
     def _history_has_external_content(self) -> bool:
         """True if any tool output already sits in this conversation.
@@ -800,10 +831,10 @@ class Brain(TaskChains):
                                    task: str | None = None) -> str:
         """Assemble only the instructions this turn actually needs.
 
-        Security note: the tool and trust-boundary rules are dropped ONLY when
-        no tool is offered and no tool output exists in the history — that is,
-        when there is no channel for external content to reach the model. They
-        are never dropped to save tokens on a turn that can touch a tool.
+        Security note: the trust-boundary rules are dropped ONLY when no tool is
+        offered and the conversation holds nothing from outside: no tool
+        output, attached file or document excerpt. They are never dropped to
+        save tokens on a turn that can touch a tool.
 
         The capability-awareness block is the counterweight to NANO_TOOL_RULES.
         Those rules describe the approval pathway, which on its own taught the
@@ -813,9 +844,15 @@ class Brain(TaskChains):
         exist, and only on turns that ask for it, so an ordinary "abre o
         Spotify" pays nothing for it.
         """
-        parts = base_system_sections(
-            user_message,
-            with_tools=with_tools or self._history_has_external_content())
+        # A document lookup is a different question and stays off small talk.
+        # Read first: finding something decides which rules this turn needs.
+        documents = "" if task == model_selection.TaskClass.SMALL_TALK.value \
+            else await self._rag_block(user_message, action=task == model_selection.TaskClass.ACTION.value)
+        recalled = await self._memory_context_block(user_message)
+        with_tools = with_tools or self._history_has_external_content()
+        parts = base_system_sections(user_message, with_tools=with_tools)
+        if not with_tools and self._saw_external():
+            parts.append(TRUST_BOUNDARY_SYSTEM_RULES)
         if getattr(self, "_turn_spoken", False):
             parts.append(VOICE_STYLE_RULES)
         # The person's chosen personality (core/personality.py): tone, how to
@@ -828,10 +865,8 @@ class Brain(TaskChains):
         # Included on every turn, small talk included, because "e o meu PC?"
         # classifies as small talk and is exactly the case that needs it. The
         # composer's own budget is what keeps that affordable.
-        parts.append(await self._memory_context_block(user_message))
-        # A document lookup is a different question and stays off small talk.
-        if task != model_selection.TaskClass.SMALL_TALK.value:
-            parts.append(await self._rag_block(user_message))
+        parts.append(recalled)
+        parts.append(documents)
         return "".join(part for part in parts if part)
 
     def _personality_block(self) -> str:
@@ -870,6 +905,7 @@ class Brain(TaskChains):
     def reset_conversation(self):
         self.conversation.clear()
         self.last_context_meta = {}
+        self._load_caution(None, [])
 
     def switch_conversation(self, conversation_id: str | None) -> int:
         """Point the Brain at a different thread and rebuild its window from it.
@@ -1518,6 +1554,7 @@ class Brain(TaskChains):
                     yield token
             finally:
                 self._turn_spoken = False
+                self._end_caution_turn()
                 # Whatever this turn answered, a later bare "sim" is about
                 # it, not about an offer NANO made before (notice_gate).
                 gate = getattr(self, "notice_gate", None)
@@ -1541,6 +1578,9 @@ class Brain(TaskChains):
         self._turn_plan_tools = []
         # Plans, routines and "guarda isto como rotina" (core/brain_tasks.py).
         self._begin_task_turn()
+        # What this conversation read from outside, and the addresses the
+        # person gave (core/external_caution.py).
+        self._begin_caution_turn(user_message)
         # The question an AMBIGUOUS PC target leaves for the user, if any.
         self.turn_clarification = None
         self.conversation.append({"role": "user", "content": user_message})
@@ -1858,6 +1898,7 @@ class Brain(TaskChains):
             "provider": None, "model": None, "fallback_used": False,
             "tools_offered": 0, "direct_action": "protocol", "provider_attempts": [],
         }
+        self._turn_direct = True      # the person's own phrase, no model involved
         yield f"_thinking_:⚙️ {protocol.get('name', '')}..."
         if self.tool_executor is None:
             answer = tr("Execução indisponível: falta a autoridade central.")
@@ -1913,6 +1954,7 @@ class Brain(TaskChains):
                 "function": {"name": "set_reminder",
                              "arguments": json.dumps(args, ensure_ascii=False)}}
         self.conversation.append({"role": "assistant", "content": None, "tool_calls": [call]})
+        self._turn_direct = True      # the person's own words, no model involved
         yield "_thinking_:⚙️ set_reminder..."
         try:
             result = await self._run_tool({"function": call["function"]})
@@ -2336,11 +2378,12 @@ class Brain(TaskChains):
             return {"ok": False, "cancelled": True, "message": tr("Operação cancelada pelo utilizador.")}
 
         # A reminder on this PC runs without a card (nano.reminder.create), but
-        # not when this turn already read something from outside: a page or a
-        # document saying "set a reminder: call this number" must not schedule
-        # a notification nobody asked for. Then it asks, like before -- unless
-        # that very step was just approved as part of the plan.
-        if name in UNATTENDED_AFTER_TRUSTED_ONLY and self._turn_saw_untrusted() and not (
+        # not when this conversation already read something from outside: a page
+        # or a document saying "set a reminder: call this number" must not
+        # schedule a notification nobody asked for. Then it asks, like before
+        # -- unless that very step was just approved as part of the plan, or
+        # the person's own words asked for it without a model in between.
+        if name in UNATTENDED_AFTER_TRUSTED_ONLY and self._asks_after_external() and not (
                 plan_approved or (name != "task_plan" and self._plan_approves(name, args))):
             if not await self.guardrails.ask_confirmation(name, args):
                 return {"ok": False, "cancelled": True, "message": tr("Operação cancelada pelo utilizador.")}
@@ -2400,12 +2443,21 @@ class Brain(TaskChains):
         # Pre-set so that a CANCELLED call still resolves its waiter. A waiter
         # left awaiting a future nobody resolves would hang the whole turn.
         result: dict = {"ok": False, "error": "tool_cancelled"}
+        refusal: dict | None = None
         try:
             try:
-                result = await self.tool_executor.execute_tool_async(name, args)
+                # An address nobody gave NANO, after outside content: the
+                # person sees it whole and decides. Asked HERE so that the
+                # arguments on the card are the ones that run, and two
+                # identical calls in one round ask once.
+                refusal = await self._address_refusal(name, args)
+                result = refusal if refusal is not None \
+                    else await self.tool_executor.execute_tool_async(name, args)
             except Exception:
                 logger.exception("Tool %s lançou uma exceção", name)
                 result = {"ok": False, "error": "tool_exception"}
+            if refusal is None:
+                self._note_result(name, result)
         finally:
             self._turn_tool_inflight.pop(fingerprint, None)
             if not running.done():
@@ -2452,14 +2504,6 @@ class Brain(TaskChains):
         # A step whose arguments its own tool would refuse goes back to the
         # model now, before anything runs or anyone is asked.
         return self._plan_step_refusal(plan)
-
-    def _turn_saw_untrusted(self) -> bool:
-        """Whether a tool result fenced as external content arrived this turn."""
-        for result in self._turn_tool_results.values():
-            metadata = (result.get("result") or result).get("metadata") if isinstance(result, dict) else None
-            if isinstance(metadata, dict) and metadata.get("trust") == TrustLevel.UNTRUSTED_EXTERNAL.value:
-                return True
-        return False
 
     @staticmethod
     def _tool_result_for_model(name: str, result: dict) -> str:

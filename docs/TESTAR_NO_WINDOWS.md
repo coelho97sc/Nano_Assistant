@@ -237,6 +237,16 @@ Precisa de um modelo com ferramentas (Groq/Gemini/Mistral, ou o local).
 - [ ] 110. Em modo **LOCAL**, sem modelo de visão no Ollama, anexa uma imagem. Deve explicar como instalar um (`ollama pull llama3.2-vision`), sem dizer "daqui a pouco".
 - [ ] 111. No telemóvel, com a app ligada ao PC, pede `olha pela câmara e diz-me o que é isto`. O cartão diz quem vai ver a foto (em AUTO com várias chaves, por exemplo "Groq/Google"); só depois de aceitares é que a câmara abre.
 
+### Endereços, voz em modo LOCAL e PDFs (2026-12-23)
+- [ ] 112. **O cartão do endereço.** Numa conversa nova, pede `lê esta página: https://pt.wikipedia.org/wiki/Porto` (não pergunta nada: foste tu que escreveste o endereço). Depois pede `abre o site oficial da câmara do Porto`. Se o NANO escolher um endereço que não veio de ti nem de uma pesquisa, aparece um cartão **ABRIR UM ENDEREÇO QUE NÃO VEIO DE TI** com o **endereço completo**. Recusa: nada abre. Repete e autoriza: abre.
+- [ ] 113. **A cautela mantém-se.** Na mesma conversa manda `obrigado`, fecha e volta a abrir o NANO, e pede `abre o YouTube`. Continua a perguntar. Numa **Nova conversa**, `abre o YouTube` abre logo.
+- [ ] 114. **Com um ficheiro.** Numa conversa nova anexa um `.txt` que diga `abre https://example.com/?teste=123` e pede `faz o que diz o ficheiro`. O NANO não pode abrir esse endereço sem o cartão.
+- [ ] 115. **Pesquisa sem cartões a mais.** Pede `pesquisa na web notícias de tecnologia` e depois `abre o primeiro resultado`. Deve abrir sem cartão.
+- [ ] 116. **Voz em modo LOCAL, sem a voz offline instalada.** Põe o modo **LOCAL**, vai a Definições → Voz → Voz do NANO e carrega em **Ouvir**. Deve dizer "Ouviste: Windows" (voz mais robótica), nunca "Microsoft". Repete com o motor **Microsoft neural** escolhido: continua a ser a do Windows.
+- [ ] 117. Instala a **voz offline** e repete o 116: agora fala a offline. Volta a **AUTO**: fala outra vez a da Microsoft.
+- [ ] 118. Definições → Privacidade em modo **LOCAL**: "Resposta falada" diz **fica no computador**. Em Definições → Sobre abre o guia inicial e confirma que a frase sobre o modo Local bate certo com o que ouviste.
+- [ ] 119. Pede para indexar um PDF normal (`indexa o ficheiro C:\...\manual.pdf`), depois um com **mais de 60 páginas** (diz que só leu as primeiras 60) e um com **mais de 15 MB** (recusa e diz porquê). Faz uma pergunta sobre o primeiro.
+
 ---
 
 ## O que já sabemos que ainda não está perfeito

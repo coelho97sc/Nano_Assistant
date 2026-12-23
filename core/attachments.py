@@ -36,6 +36,7 @@ import binascii
 import io
 import logging
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from core.i18n import tr
@@ -148,12 +149,32 @@ def _PASSWORD_PROTECTED() -> str:  # noqa: N802 - reads as the sentence it retur
     return tr("(este PDF está protegido por palavra-passe e não pode ser lido)")
 
 
-def pdf_text(raw: bytes) -> tuple[str, bool]:
-    """The text layer of a PDF, read locally. Returns (text, truncated)."""
+@dataclass
+class PdfText:
+    """What was read from one PDF. ``problem`` is empty when there is text."""
+
+    pages: list[tuple[int, str]] = field(default_factory=list)   # (page number, text)
+    total_pages: int = 0
+    pages_read: int = 0
+    truncated: bool = False
+    #: "", "no_reader", "too_big", "encrypted", "damaged" or "no_text"
+    problem: str = ""
+
+
+def read_pdf(raw: bytes, *, max_chars: int) -> PdfText:
+    """The text layer of a PDF, read locally and never without a limit.
+
+    The one place that opens a PDF: a file attached to a message and a document
+    indexed into memory (plugins/smart_life.py) share ``MAX_PDF_BYTES`` and
+    ``MAX_PDF_PAGES``. ``max_chars`` is each one's own text budget.
+    """
+    if len(raw) > MAX_PDF_BYTES:
+        return PdfText(problem="too_big")
     try:
         import pypdf
     except ImportError:
-        return tr("(não foi possível ler este PDF: falta o leitor de PDF)"), False
+        return PdfText(problem="no_reader")
+    out = PdfText()
     try:
         reader = pypdf.PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
@@ -167,24 +188,39 @@ def pdf_text(raw: bytes) -> tuple[str, bool]:
             except Exception:
                 unlocked = 0
             if not unlocked:
-                return _PASSWORD_PROTECTED(), False
-        pages = reader.pages
-        parts, cut = [], len(pages) > MAX_PDF_PAGES
-        for number, page in enumerate(pages[:MAX_PDF_PAGES], start=1):
-            text = (page.extract_text() or "").strip()
+                return PdfText(problem="encrypted")
+        out.total_pages = len(reader.pages)
+        out.truncated = out.total_pages > MAX_PDF_PAGES
+        chars = 0
+        for index in range(min(out.total_pages, MAX_PDF_PAGES)):
+            text = (reader.pages[index].extract_text() or "").strip()
+            out.pages_read = index + 1
             if text:
-                parts.append(f"[{tr('página')} {number}]\n{text}")
-            if sum(len(part) for part in parts) > MAX_TOTAL_CHARS:
-                cut = True
+                out.pages.append((index + 1, text))
+                chars += len(text)
+            if chars > max_chars:
+                out.truncated = True
                 break
     except Exception as exc:
         logger.info("PDF ilegível: %s", type(exc).__name__)
-        if type(exc).__name__ == "FileNotDecryptedError":
-            return _PASSWORD_PROTECTED(), False
-        return tr("(não foi possível ler este PDF: o ficheiro parece estar danificado)"), False
-    if not parts:
-        return tr("(este PDF não tem texto selecionável; pode ser uma digitalização)"), False
-    return "\n\n".join(parts), cut
+        return PdfText(problem="encrypted" if type(exc).__name__ == "FileNotDecryptedError" else "damaged")
+    if not out.pages:
+        out.problem = "no_text"
+    return out
+
+
+def pdf_text(raw: bytes) -> tuple[str, bool]:
+    """An attached PDF as text for the model. Returns (text, truncated)."""
+    read = read_pdf(raw, max_chars=MAX_TOTAL_CHARS)
+    if read.problem:
+        return {
+            "too_big": tr("(este PDF é demasiado grande para ser lido)"),
+            "no_reader": tr("(não foi possível ler este PDF: falta o leitor de PDF)"),
+            "encrypted": _PASSWORD_PROTECTED(),
+            "damaged": tr("(não foi possível ler este PDF: o ficheiro parece estar danificado)"),
+            "no_text": tr("(este PDF não tem texto selecionável; pode ser uma digitalização)"),
+        }[read.problem], False
+    return "\n\n".join(f"[{tr('página')} {number}]\n{text}" for number, text in read.pages), read.truncated
 
 
 def prepare(files: list[dict], *, question: str | None = None) -> list[dict]:
