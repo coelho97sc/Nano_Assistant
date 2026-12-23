@@ -42,8 +42,9 @@ versioning policy.
 - **"Pronto" is only said when there was an answer.** With no internet, no key or
   a spent quota, NANO explains it in an ordinary reply, and the island read that
   as a finished job. It now says "Não consegui responder", also after a spoken
-  turn (`response_meta.went_unanswered`). A turn that broke used to flash
-  "Pronto" over its own error too.
+  turn, an empty reply or the step limit (`response_meta.went_unanswered`). A
+  turn that broke used to flash "Pronto" over its own error too, and a typed
+  request that needs a choice now says "Qual delas?".
 - On the light theme she has a visible outline.
 - The voice state "A processar" is now "A pensar" everywhere: the app and the
   island used two names for the same moment.
