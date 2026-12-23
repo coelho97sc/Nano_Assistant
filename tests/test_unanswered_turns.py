@@ -11,11 +11,11 @@ import asyncio
 
 import pytest
 
-from core import response_meta
+from core import brain as brain_module, response_meta
 from core.google_provider import GoogleAPIError
 
-from tests.test_multi_provider import build_brain, google_text
-from tests.test_provider_fallback import _Chunk, local_text
+from tests.test_multi_provider import build_brain, google_call, google_text
+from tests.test_provider_fallback import _Chunk, local_text, local_tool_call
 from tests.test_provider_matrix import _UnreachableOllama, clean_cooldowns, collect  # noqa: F401 - autouse
 
 
@@ -55,7 +55,23 @@ def _local_answers(monkeypatch):
     return build_brain(monkeypatch, mode="LOCAL", ollama_script=[local_text("São 21:40.")])
 
 
-UNANSWERED = [_cloud_refused, _key_refused, _local_down, _all_down]
+def _local_leaked_a_tool_call(monkeypatch):
+    return build_brain(monkeypatch, mode="LOCAL", ollama_script=[local_text('{"name": "pc", "arguments": {}}')])
+
+
+def _too_many_steps(monkeypatch):
+    monkeypatch.setattr(brain_module, "MAX_TOOL_ROUNDS", 2)
+    return build_brain(monkeypatch, preferred="google",
+                       google_script=[google_call("pc_volume_get", {})] * 2)
+
+
+def _too_many_local_steps(monkeypatch):
+    monkeypatch.setattr(brain_module, "MAX_TOOL_ROUNDS", 2)
+    return build_brain(monkeypatch, mode="LOCAL", ollama_script=[local_tool_call("pc_volume_get", {})] * 2)
+
+
+UNANSWERED = [_cloud_refused, _key_refused, _local_down, _all_down, _local_leaked_a_tool_call,
+              _too_many_steps, _too_many_local_steps]
 ANSWERED = [_cloud_answers, _other_cloud_answers, _local_answers]
 
 
@@ -118,18 +134,65 @@ def test_a_turn_that_broke_never_ends_on_pronto(heard):
     assert [event[1]["phase"] for event in events if event[0] == "chat_activity"] == ["error", "error"]
 
 
-@pytest.mark.parametrize("make,answered", [(_local_down, False), (_cloud_answers, True)], ids=["local-down", "answered"])
-def test_a_spoken_turn_says_whether_it_was_answered(monkeypatch, heard, make, answered):
+def test_a_question_back_is_not_announced_as_done(heard):
     main, events = heard
-    brain = make(monkeypatch)
-    asyncio.run(collect(brain, "olá"))
-    monkeypatch.setattr(main, "brain", brain)
+    question = {"question": "Qual delas?", "options": [{"label": "A", "reply": "A"}, {"label": "B", "reply": "B"}]}
+    main._emit_stream_end("m1", {"msg_id": "m1", "text": "Qual delas?", "ok": True, "clarification": question})
+    assert events[-1] == ("chat_activity", {"phase": "question"}), "and no window title leaves the app"
+
+
+# ------------------------------------------------------------- spoken turns
+
+
+def _heard_by_voice(brain):
+    from tests.test_voice_tts import _TurnEngine, _turn_runtime
+
+    return asyncio.run(_turn_runtime(_TurnEngine(), brain=brain).process_request("olá"))
+
+
+class _SaysNothing:
+    last_metadata = {"provider_attempts": [{"provider": "groq", "outcome": "ok"}]}
+
+    async def chat(self, _text, **_kw):
+        for token in ("_thinking_:...",):
+            yield token
+
+
+@pytest.mark.parametrize("make,answered", [(_local_down, False), (_cloud_answers, True), (lambda _m: _SaysNothing(), False)],
+                         ids=["local-down", "answered", "empty-reply"])
+def test_a_spoken_turn_knows_whether_it_was_answered(monkeypatch, make, answered):
+    result = _heard_by_voice(make(monkeypatch))
+    assert result["ok"] is True and result["response"]
+    assert result["answered"] is answered
+
+
+@pytest.mark.parametrize("result,answered", [
+    ({"ok": True, "response": "x", "answered": True}, True),
+    ({"ok": True, "response": "x", "answered": False}, False),
+    # Conversation mode: the last reply is the one just heard. Silence ends it.
+    ({"ok": True, "response": "x", "answered": True,
+      "follow_ups": [{"ok": True, "response": "y", "answered": False}, {"ok": False, "cancelled": True}]}, False),
+    ({"ok": False, "error": "voice_disabled"}, False),
+])
+def test_the_island_hears_about_the_reply_that_was_spoken(monkeypatch, heard, result, answered):
+    """Not about whatever the Brain did last: a phone or typed turn can fail
+    while this one is still being read aloud."""
+    main, events = heard
+
+    class Elsewhere:
+        last_metadata = {"provider_attempts": [{"provider": "groq", "outcome": "AUTH_ERROR"}]}
+        turn_clarification = None
 
     class Finished:
         def result(self):
-            return {"ok": True, "spoken": True}
+            return result
 
+    monkeypatch.setattr(main, "brain", Elsewhere())
     main._on_voice_turn_finished("ui", Finished())
-    main._emit_voice_exchange("v1", "olá", "resposta")
-    assert events[0][0] == "voice_turn_ended" and events[0][1]["answered"] is answered
-    assert events[-1] == ("on_voice_exchange", "v1", "olá", "resposta", answered)
+    assert events == [("voice_turn_ended", events[0][1])] and events[0][1]["answered"] is answered
+
+
+def test_the_page_is_told_with_the_exchange(heard):
+    main, events = heard
+    main._emit_voice_exchange("v1", "olá", "não consegui", False)
+    assert events[-1] == ("on_voice_exchange", "v1", "olá", "não consegui", False)

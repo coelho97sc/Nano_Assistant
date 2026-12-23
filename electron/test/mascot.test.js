@@ -158,6 +158,7 @@ test('each state has its face, and the written state is always there with it', (
     [chat('thinking'), 'thinking', 'A pensar…'],
     [chat('done'), 'done', 'Pronto'],
     [chat('error'), 'error', 'Não consegui responder'],
+    [chat('question'), 'calm', 'Qual delas?'],
   ];
   const page = runOverlay();
   for (const [view, face, label] of states) {

@@ -3961,10 +3961,12 @@ def _emit_stream_chunk(msg_id: str, chunk: str):
 
 def _emit_stream_end(msg_id: str, result: dict):
     _notify_ui("on_stream_end", msg_id, result)
-    # A turn that ended is not always a turn that was answered: the reply may be
-    # the reason there is none. "Pronto" would say the opposite.
+    # A turn that ended is not always a job done: the reply may be the reason
+    # there is no answer, or a question back ("Qual delas?"). "Pronto" would say
+    # the opposite of both.
     failed = result.get("ok") is False or (result.get("meta") or {}).get("unanswered") is True
-    _desktop_emit("chat_activity", {"phase": "error" if failed else "done"})
+    _desktop_emit("chat_activity", {
+        "phase": "error" if failed else "question" if result.get("clarification") else "done"})
 
 def _emit_stream_error(msg_id: str, code: str, detail: str = ""):
     """A model/provider failure, as distinct from the bridge being down."""
@@ -4008,7 +4010,7 @@ def _emit_voice_phase(phase: str, detail: str = ""):
     _notify_ui("on_voice_phase", phase, detail)
     _desktop_emit("voice_phase", {"phase": phase, "detail": detail})
 
-def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str):
+def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str, answered: bool = True):
     """Record and show a completed spoken turn.
 
     A voice turn does not go through _process_message, so without this the
@@ -4038,11 +4040,11 @@ def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str):
             memory_stack.record_assistant_message(
                 assistant_text, conversation_id=owner,
                 metadata={"source": "voice",
-                          **response_meta.for_message(getattr(brain, "last_metadata", {}))})
+                          **response_meta.for_message(getattr(brain, "last_metadata", {})),
+                          **({} if answered else {"unanswered": True})})
         except Exception:
             logger.exception("Falha a guardar o turno de voz")
-    _notify_ui("on_voice_exchange", turn_id, user_text, assistant_text,
-               not response_meta.went_unanswered(getattr(brain, "last_metadata", {})))
+    _notify_ui("on_voice_exchange", turn_id, user_text, assistant_text, answered)
 
 def _emit_wake_detected(transcript: str = ""):
     """Best-effort UI notification. The chime is the guaranteed feedback."""
@@ -4177,12 +4179,15 @@ def _on_voice_turn_finished(source: str, future) -> None:
         result = {"ok": False, "error": "voice_turn_failed", "detail": str(exc)}
     if not isinstance(result, dict):
         result = {"ok": False, "error": "voice_turn_failed"}
+    # In conversation mode one turn holds several questions: the last reply is
+    # the one the person has just heard.
+    replies = [r for r in (result, *(result.get("follow_ups") or ()))
+               if isinstance(r, dict) and r.get("response")]
     _desktop_emit("voice_turn_ended", {
         "source": source,
         "ok": bool(result.get("ok")),
         # False when what was said aloud is why there is no answer.
-        "answered": bool(result.get("ok")) and not response_meta.went_unanswered(
-            getattr(brain, "last_metadata", {})),
+        "answered": bool(result.get("ok")) and (not replies or replies[-1].get("answered") is not False),
         "cancelled": bool(result.get("cancelled")),
         "spoken": bool(result.get("spoken")),
         # A short machine-readable reason. Never a traceback and never a

@@ -38,6 +38,7 @@ const TTL = Object.freeze({
   alert: 7000,
   download: 6000,
   chatDone: 1300,
+  chatQuestion: 6000,
   volume: 1800,
   track: 5000,
   // Play / pause pressed (on the keyboard, in Spotify, or by NANO): the
@@ -96,6 +97,11 @@ function fromChatActivity(payload) {
     case 'done':
       return { view: { state: 'done', size: 'compact', tone: 'success', icon: 'check',
         label: 'Pronto', detail: '' }, ttl: TTL.chatDone };
+    case 'question':
+      // An ambiguous target: NANO is waiting for the person to choose, in the
+      // window (a click on the island opens it). Nothing is done yet.
+      return { view: { state: 'quiet', size: 'compact', tone: 'neutral', icon: 'mark',
+        label: 'Qual delas?', detail: '' }, ttl: TTL.chatQuestion };
     case 'error':
       return { view: { state: 'error', size: 'compact', tone: 'danger', icon: 'alert',
         label: 'Não consegui responder', detail: '' }, ttl: TTL.chatError };
