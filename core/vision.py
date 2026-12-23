@@ -54,7 +54,6 @@ Nothing is stored here: the image bytes live only for the request.
 from __future__ import annotations
 
 import base64
-import hashlib
 import logging
 import re
 import time
@@ -279,14 +278,15 @@ def _list_models(provider: str, key: str) -> tuple[list[Any], str | None]:
 MODEL_LISTER: Callable[[str, str], tuple[list[Any], str | None]] = _list_models
 
 #: (provider, key fingerprint) -> (monotonic time, vision models, problem kind).
-_CATALOGUE: dict[tuple[str, str], tuple[float, list[str], str]] = {}
+_CATALOGUE: dict[tuple[str, int], tuple[float, list[str], str]] = {}
 #: (provider, key fingerprint, model) the provider refused for good, until NANO
 #: closes. By key: another account may have what this one lacks.
-_SET_ASIDE: set[tuple[str, str, str]] = set()
+_SET_ASIDE: set[tuple[str, int, str]] = set()
 
 
-def _fingerprint(key: str) -> str:
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+def _fingerprint(key: str) -> int:
+    """Tells two keys apart without keeping either. Salted anew in every process."""
+    return hash(key)
 
 
 def _version(model_id: str) -> tuple[int, ...]:
@@ -666,9 +666,10 @@ def describe(image_b64: str, mime: str = "image/png", *, question: str | None = 
             if kind in {"gone", "no_images"}:
                 _set_aside(provider, model)
                 problems.setdefault(provider, "none")
-                logger.warning("Visão: %s/%s posto de lado, %s (%s %s)", provider, model,
+                # The status and the provider's error code, never its free text.
+                logger.warning("Visão: %s/%s posto de lado, %s (HTTP %s %s)", provider, model,
                                "desligado ou inexistente" if kind == "gone" else "não lê imagens",
-                               exc, mask_secrets(f"{exc.code} {exc.detail}")[0][:200])
+                               exc.status, re.sub(r"[^\w.-]", "", exc.code)[:60])
                 continue
             problems[provider] = kind
             # A refused key, an unpaid account, a limit or a dead network holds

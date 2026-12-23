@@ -11,6 +11,7 @@ import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -181,6 +182,7 @@ def test_a_model_that_was_switched_off_is_set_aside_and_the_next_answers(net, re
         result = vision.describe(PNG, "image/png")
     assert result["ok"] and result["model"] == "qwen/qwen3.8-27b"
     assert "qwen/qwen3.9-27b" in caplog.text and refusal.code in caplog.text   # the real cause
+    assert refusal.detail not in caplog.text            # but not the provider's free text
     vision.describe(PNG, "image/png")
     assert net.asked() == ["qwen/qwen3.9-27b", "qwen/qwen3.8-27b", "qwen/qwen3.8-27b"]
 
@@ -352,7 +354,7 @@ def test_a_cloud_that_stalls_leaves_its_turn_to_the_next(net, monkeypatch):
     def slow(method, url, *, headers=None, body=None, timeout=None):
         if not url.endswith("/api/tags"):
             timeouts.append(timeout.read)
-            if "groq.com" in url:
+            if urlsplit(url).hostname == "api.groq.com":
                 clock[0] += timeout.read
                 raise httpx.ReadTimeout("slow")
         return answer(method, url, headers=headers, body=body, timeout=timeout)
