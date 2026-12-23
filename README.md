@@ -180,6 +180,7 @@ conversas fica à esquerda, e a cápsula de voz funciona fora da janela principa
 | **IA local** | Ollama, por omissão `qwen3:8b` |
 | **Modos** | AUTO / CLOUD / LOCAL, com uma única autoridade de routing |
 | **Failover** | Em AUTO: cloud preferida → restantes clouds → Ollama, sempre visível |
+| **Visão** | Descreve o ecrã (opcional, com autorização), fotografias do telemóvel e imagens anexadas, com um modelo escolhido da lista da tua conta ou um modelo local |
 | **Conversas** | Threads reais: criar, abrir, renomear, apagar uma ou várias |
 | **Memória** | Memória de longo prazo com extração determinística e recuperação (RAG), e lembrança de conversas antigas (M3) |
 | **Second Brain** | Nós e relações derivados das memórias ativas, num grafo 3D |

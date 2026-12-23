@@ -252,9 +252,10 @@ def _pc_control_target(tool_name: str, args: dict) -> str | None:
 
 
 #: Plugin tools that legitimately wait longer than a minute. The phone camera
-#: waits up to 90 s for the person to say yes and take the photo, then up to a
-#: minute for the vision model.
-_PLUGIN_TIMEOUTS: dict[str, int] = {"phone_camera_look": 170}
+#: waits up to 90 s for the person to say yes and take the photo. Both looks then
+#: wait for the vision models (core.vision.DESCRIBE_DEADLINE_SECONDS, 90 s) and
+#: for the accounts' model lists before that.
+_PLUGIN_TIMEOUTS: dict[str, int] = {"phone_camera_look": 210, "pc_screen_describe": 120}
 
 
 class ToolExecutor:

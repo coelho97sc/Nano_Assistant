@@ -8,33 +8,61 @@ fenced) and the privacy controls on the screen tool.
 from __future__ import annotations
 
 import base64
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
 import pytest
 
-from core import attachments, vision
+from core import attachments, confirmation, providers, vision
 from core.pc_control import ocr, screen, windows, winapi
 from core.permission_manager import PermissionManager
 from core.plugin_loader import load_all_plugins
-from core.tool_execution import ToolExecutor, _pc_control_target
+from core.tool_execution import ToolExecutor, _PLUGIN_TIMEOUTS, _pc_control_target
 from plugins import pc_control
 
 PNG = base64.b64encode(screen.encode_png(2, 1, [b"\xff\x00\x00\x00\xff\x00"])).decode()
 
 
+#: What each account lists. Groq gives ids, the others give records.
+LISTS = {
+    "groq": ["openai/gpt-oss-20b", "qwen/qwen3-32b", "qwen/qwen3.8-27b"],
+    "mistral": [{"id": "codestral-2508", "vision": False}, {"id": "ministral-14b-2512", "vision": True}],
+    "google": [{"id": "gemini-3.5-flash-lite"}, {"id": "gemini-3.8-flash"}],
+}
+
+
 class FakeNet:
     def __init__(self, *, ollama_models=(), fail=()):
         self.calls: list[tuple[str, str, dict]] = []
+        self.listed: list[str] = []           # whose model list was asked for
+        self.lists = dict(LISTS)
+        self.list_errors: dict[str, str] = {}
+        self.refuse: dict[str, Exception] = {}   # model -> what the provider answers
         self.ollama_models = list(ollama_models)
         self.fail = set(fail)
         self.answer = "A spreadsheet with a total of 12,50 €."
 
+    def list_models(self, provider, key):
+        self.listed.append(provider)
+        error = self.list_errors.get(provider)
+        return ([], error) if error else (self.lists[provider], None)
+
+    def asked(self):
+        """The models that were sent the picture, in order."""
+        return [body.get("model") or url.split("/models/")[-1].split(":")[0]
+                for _, url, body in self.calls if not url.endswith("/api/tags")]
+
     def __call__(self, method, url, *, headers=None, body=None, timeout=None):
         self.calls.append((method, url, body or {}))
+        if not url.endswith("/api/tags") and self.asked()[-1] in self.refuse:
+            raise self.refuse[self.asked()[-1]]
         if url.endswith("/api/tags"):
             return {"models": [{"name": name} for name in self.ollama_models]}
         for marker in self.fail:
             if marker in url:
-                raise vision.VisionError("HTTP 429")
+                raise vision.VisionError("HTTP 429", status=429)
         if "googleapis" in url:
             return {"candidates": [{"content": {"parts": [{"text": self.answer}]}}]}
         if "/api/chat" in url:
@@ -47,6 +75,9 @@ def net(monkeypatch):
     fake = FakeNet(ollama_models=["llama3.2-vision:11b", "qwen3:4b"])
     keys = {"groq": "gsk_test", "mistral": "", "google": "g-key"}
     monkeypatch.setattr(vision, "TRANSPORT", fake)
+    monkeypatch.setattr(vision, "MODEL_LISTER", fake.list_models)
+    monkeypatch.setattr(vision, "_CATALOGUE", {})
+    monkeypatch.setattr(vision, "_SET_ASIDE", set())
     monkeypatch.setattr(vision, "API_KEY", lambda provider: keys.get(provider, ""))
     monkeypatch.setattr(vision, "SETTINGS_SOURCE", lambda: {
         "mode": "AUTO", "preferred_cloud": "groq", "ollama_url": "http://127.0.0.1:11434/api/chat",
@@ -98,6 +129,281 @@ def test_no_model_at_all_says_how_to_get_one(net, monkeypatch):
     assert result["ok"] is False and result["error"] == "no_vision_model"
     assert "Ollama" in result["message"]
     assert vision.status()["available"] is False
+
+
+# ── models come and go ────────────────────────────────────────────────────
+
+def _gone(status=404, code="model_not_found", detail="The model `x` does not exist"):
+    return vision.VisionError(f"HTTP {status}", status=status, code=code, detail=detail)
+
+
+def test_no_retired_model_is_ever_asked(net):
+    vision.describe(PNG, "image/png")
+    assert net.asked() == ["qwen/qwen3.8-27b"]          # from the account's list
+    assert not any("llama-4" in model or "gemini-2.0" in model
+                   for _, model in vision.candidates())
+
+
+@pytest.mark.parametrize("provider,listed,expected", [
+    ("groq", ["whisper-large-v3", "openai/gpt-oss-120b", "qwen/qwen3-32b", "qwen/qwen3.6-27b",
+              "meta-models/muse-spark-open", "qwen/qwen3.10-30b", "qwen/qwen3.8-27b"],
+     ["qwen/qwen3.10-30b", "qwen/qwen3.8-27b", "qwen/qwen3.6-27b", "meta-models/muse-spark-open"]),
+    ("google", [{"id": i} for i in ("gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash",
+                                    "gemini-3.1-flash-image", "gemini-robotics-er-2",
+                                    "gemini-3-flash-preview", "gemini-2.5-pro", "gemma-3-1b-it")],
+     ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite",
+      "gemini-2.5-pro"]),
+    ("mistral", [{"id": "codestral-2508", "vision": False},
+                 {"id": "ministral-8b-2512", "vision": True},
+                 {"id": "ministral-14b-2512", "vision": True, "aliases": ["ministral-14b-latest"]},
+                 {"id": "ministral-14b-latest", "vision": True, "aliases": ["ministral-14b-2512"]},
+                 {"id": "mistral-small-2506", "vision": True, "deprecated": True},
+                 {"id": "mistral-large-4-0", "vision": True},
+                 {"id": "brand-new-model", "vision": True}],
+     # a deprecated one still works until its date, so it is kept for last
+     ["ministral-14b-2512", "ministral-8b-2512", "mistral-large-4-0", "brand-new-model",
+      "mistral-small-2506"]),
+])
+def test_the_models_that_see_are_picked_from_what_the_account_lists(provider, listed, expected):
+    assert vision._pick_vision_models(provider, listed) == expected
+
+
+@pytest.mark.parametrize("refusal", [
+    _gone(),
+    _gone(400, "model_decommissioned", "The model `x` has been decommissioned and is no longer supported."),
+    _gone(400, "invalid_model", "Invalid model: x"),
+    _gone(400, "invalid_request_error", "messages[0].content must be a string"),
+])
+def test_a_model_that_was_switched_off_is_set_aside_and_the_next_answers(net, refusal, caplog):
+    net.lists["groq"] = ["qwen/qwen3.8-27b", "qwen/qwen3.9-27b"]
+    net.refuse = {"qwen/qwen3.9-27b": refusal}
+    with caplog.at_level("WARNING", logger="nano.vision"):
+        result = vision.describe(PNG, "image/png")
+    assert result["ok"] and result["model"] == "qwen/qwen3.8-27b"
+    assert "qwen/qwen3.9-27b" in caplog.text and refusal.code in caplog.text   # the real cause
+    vision.describe(PNG, "image/png")
+    assert net.asked() == ["qwen/qwen3.9-27b", "qwen/qwen3.8-27b", "qwen/qwen3.8-27b"]
+
+
+def test_another_key_starts_with_a_clean_slate(net):
+    net.refuse = {"qwen/qwen3.8-27b": _gone()}
+    vision.describe(PNG, "image/png")
+    assert ("groq", "qwen/qwen3.8-27b") not in vision.candidates()
+    net.keys["groq"] = "gsk_other_account"
+    assert ("groq", "qwen/qwen3.8-27b") in vision.candidates()
+
+
+def test_a_provider_with_no_model_left_hands_over_to_the_next(net):
+    net.refuse = {"qwen/qwen3.8-27b": _gone()}
+    result = vision.describe(PNG, "image/png")
+    assert result["ok"] and (result["provider"], result["model"]) == ("google", "gemini-3.8-flash")
+
+
+def test_cloud_mode_does_not_hand_over_to_a_provider_that_was_not_chosen(net):
+    net.refuse = {"qwen/qwen3.8-27b": _gone()}
+    result = vision.describe(PNG, "image/png", settings={"mode": "CLOUD", "preferred_cloud": "groq"})
+    assert result["ok"] is False and result["error"] == "no_vision_model"
+    assert net.listed == ["groq"] and net.asked() == ["qwen/qwen3.8-27b"]
+
+
+def test_local_mode_does_not_even_ask_a_cloud_for_its_list(net):
+    settings = {"mode": "LOCAL", "preferred_cloud": "groq", "ollama_url": ""}
+    vision.candidates(settings)
+    vision.status(settings)
+    vision.destination_note(settings)
+    net.ollama_models = []
+    vision._TAGS_CACHE.clear()
+    assert vision.describe(PNG, "image/png", settings=settings)["error"] == "no_vision_model"
+    vision.describe(PNG, "image/png", local_only=True)     # a photo promised to stay on the PC
+    assert net.listed == []
+
+
+def test_the_list_is_kept_and_only_the_first_provider_is_asked_for_it(net, monkeypatch):
+    for _ in range(3):
+        vision.status()
+        vision.describe(PNG, "image/png")
+    assert net.listed == ["groq"]
+    clock = vision.time.monotonic() + vision.CATALOGUE_TTL_SECONDS + 1
+    monkeypatch.setattr(vision.time, "monotonic", lambda: clock)
+    vision.status()
+    assert net.listed == ["groq", "groq"]
+
+
+def test_a_list_that_fails_later_does_not_lose_the_known_models(net, monkeypatch):
+    vision.status()
+    clock = vision.time.monotonic() + vision.CATALOGUE_TTL_SECONDS + 1
+    monkeypatch.setattr(vision.time, "monotonic", lambda: clock)
+    net.list_errors = {"groq": "network_error: ConnectError"}
+    assert vision.describe(PNG, "image/png")["model"] == "qwen/qwen3.8-27b"
+
+
+class _Account(BaseHTTPRequestHandler):
+    """A Groq account today: Llama 4 is switched off, Qwen 3.8 sees."""
+
+    asked: list[str] = []
+    models = ["openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
+
+    def _send(self, status, payload):
+        raw = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        self._send(200, {"data": [{"id": model} for model in self.models]})
+
+    def do_POST(self):
+        model = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
+        self.asked.append(model)
+        if model in self.models:
+            return self._send(200, {"choices": [{"message": {"content": "um gato"}}]})
+        self._send(400, {"error": {"message": f"The model `{model}` has been decommissioned.",
+                                   "type": "invalid_request_error", "code": "model_decommissioned"}})
+
+    def log_message(self, *args):
+        pass
+
+
+def test_a_person_with_only_a_groq_key_sees_again_over_real_http(monkeypatch):
+    """The whole path, sockets included: this is what was broken for them."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Account)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}/openai/v1"
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr(providers, "GROQ_API_BASE", base)
+    monkeypatch.setattr(vision, "GROQ_URL", base + "/chat/completions")
+    monkeypatch.setattr(vision, "API_KEY", lambda provider: "gsk_http" if provider == "groq" else "")
+    _Account.asked = []
+    try:
+        result = vision.describe(PNG, "image/png", settings={"mode": "CLOUD", "preferred_cloud": "groq"})
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert result["ok"] and result["text"] == "um gato"
+    assert _Account.asked == ["qwen/qwen3.8-27b"]
+
+
+# ── the sentence says what really happened ────────────────────────────────
+
+@pytest.fixture
+def only_groq(net, monkeypatch):
+    net.ollama_models = []
+    net.keys.update(google="", mistral="")
+    vision._TAGS_CACHE.clear()
+    return net
+
+
+@pytest.mark.parametrize("language,said,not_said", [
+    ("pt-PT", "Não foi encontrado nenhum modelo de visão disponível em Groq", "daqui a pouco"),
+    ("en", "No vision model is available from Groq", "in a moment"),
+])
+@pytest.mark.parametrize("mode", ["AUTO", "CLOUD"])
+def test_when_every_vision_model_is_gone_it_does_not_say_try_again(
+        only_groq, monkeypatch, language, said, not_said, mode):
+    monkeypatch.setattr("core.i18n._override", language)
+    only_groq.refuse = {"qwen/qwen3.8-27b": _gone(400, "model_decommissioned", "decommissioned")}
+    settings = {"mode": mode, "preferred_cloud": "groq"}
+    for _ in range(2):                                  # now, and once it is set aside
+        result = vision.describe(PNG, "image/png", settings=settings)
+        assert result["error"] == "no_vision_model"
+        assert said in result["message"] and not_said not in result["message"]
+        assert "Ollama" in result["message"]
+    assert len(only_groq.asked()) == 1
+    assert vision.status(settings)["available"] is False
+
+
+def test_an_account_without_a_model_that_sees_is_told_so_before_any_picture(only_groq):
+    only_groq.lists["groq"] = ["openai/gpt-oss-20b"]
+    state = vision.status()
+    assert state["error"] == "no_vision_model" and "Groq" in state["message"]
+    vision.describe(PNG, "image/png")
+    assert only_groq.asked() == []
+
+
+@pytest.mark.parametrize("list_error,refusal,code", [
+    ("network_error: ConnectError", None, "vision_offline"),
+    ("http_503", None, "vision_failed"),
+    ("invalid_api_key", None, "vision_auth"),
+    (None, httpx.ConnectError("no route"), "vision_offline"),
+    (None, httpx.ReadTimeout("slow"), "vision_failed"),
+    (None, vision.VisionError("HTTP 429", status=429), "vision_failed"),
+    (None, vision.VisionError("HTTP 401", status=401), "vision_auth"),
+    (None, vision.VisionError("HTTP 400", status=400, detail="does not support image/gif"), "vision_refused"),
+    (None, vision.VisionError("HTTP 402", status=402), "vision_refused"),
+])
+def test_a_passing_problem_is_not_called_a_missing_model(only_groq, list_error, refusal, code):
+    if list_error:
+        only_groq.list_errors = {"groq": list_error}
+    else:
+        only_groq.refuse = {"qwen/qwen3.8-27b": refusal}
+    result = vision.describe(PNG, "image/png")
+    assert result["ok"] is False and result["error"] == code
+    assert vision._SET_ASIDE == set()                   # nothing is written off
+
+
+def test_a_cloud_that_stalls_leaves_its_turn_to_the_next(net, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(vision.time, "monotonic", lambda: clock[0])
+    timeouts = []
+    answer = net.__call__
+
+    def slow(method, url, *, headers=None, body=None, timeout=None):
+        if not url.endswith("/api/tags"):
+            timeouts.append(timeout.read)
+            if "groq.com" in url:
+                clock[0] += timeout.read
+                raise httpx.ReadTimeout("slow")
+        return answer(method, url, headers=headers, body=body, timeout=timeout)
+
+    monkeypatch.setattr(vision, "TRANSPORT", slow)
+    assert vision.describe(PNG, "image/png")["provider"] == "google"
+    assert sum(timeouts) <= vision.DESCRIBE_DEADLINE_SECONDS
+
+
+def test_the_tools_that_look_wait_for_the_reason():
+    from core.phone_camera import REQUEST_TTL_SECONDS
+    lists = vision.CATALOGUE_TIMEOUT_SECONDS * len(vision.CLOUD_ORDER)
+    needed = vision.DESCRIBE_DEADLINE_SECONDS + lists
+    assert _PLUGIN_TIMEOUTS["pc_screen_describe"] > needed
+    assert _PLUGIN_TIMEOUTS["phone_camera_look"] > needed + REQUEST_TTL_SECONDS
+
+
+def test_an_unpaid_account_is_not_sent_the_picture_again(only_groq):
+    only_groq.lists["groq"] = ["qwen/qwen3.8-27b", "qwen/qwen3.9-27b"]
+    only_groq.refuse = {"qwen/qwen3.9-27b": vision.VisionError("HTTP 402", status=402)}
+    vision.describe(PNG, "image/png")
+    assert only_groq.asked() == ["qwen/qwen3.9-27b"]
+
+
+def test_setting_one_model_aside_keeps_the_others_when_the_list_then_fails(only_groq, monkeypatch):
+    only_groq.lists["groq"] = ["qwen/qwen3.8-27b", "qwen/qwen3.9-27b"]
+    only_groq.refuse = {"qwen/qwen3.9-27b": _gone()}
+    vision.describe(PNG, "image/png")
+    only_groq.list_errors = {"groq": "http_503"}
+    assert vision.describe(PNG, "image/png")["model"] == "qwen/qwen3.8-27b"
+
+
+def test_a_model_that_thinks_out_loud_gives_only_its_answer(net):
+    net.answer = "<think>the total is in the corner</think>\n12,50 €"
+    assert vision.describe(PNG, "image/png")["text"] == "12,50 €"
+    net.answer = "<think>never finished"
+    assert vision.describe(PNG, "image/png", settings={"mode": "CLOUD"})["ok"] is False
+
+
+@pytest.mark.parametrize("body,expected", [
+    ({"error": {"message": "gone", "type": "invalid_request_error", "code": "model_decommissioned"}},
+     ("model_decommissioned", "gone")),
+    ({"error": {"code": 404, "message": "not found", "status": "NOT_FOUND"}}, ("NOT_FOUND", "not found")),
+    ({"object": "error", "message": "Invalid model: x", "type": "invalid_model", "code": "1500"},
+     ("invalid_model", "Invalid model: x")),
+    ({"error": "model 'llava' not found"}, ("", "model 'llava' not found")),
+    ([{"error": {"status": "NOT_FOUND", "message": "m"}}], ("NOT_FOUND", "m")),
+    ("text", ("", "")),
+])
+def test_each_providers_error_body_is_understood(body, expected):
+    assert vision._error_body(httpx.Response(400, json=body)) == expected
 
 
 # ── what is sent and what comes back ──────────────────────────────────────
@@ -275,6 +581,27 @@ def test_seeing_the_screen_always_asks_and_is_untrusted():
     assert evaluation.requires_confirmation is True
     assert is_untrusted_capability(capability)
     assert _pc_control_target("pc_screen_describe", {}) == "screen-vision:active_window"
+
+
+def test_the_approval_card_names_who_receives_the_picture(net, monkeypatch):
+    monkeypatch.setattr("core.i18n._override", "pt-PT")
+
+    def note(mode, preferred="groq"):
+        monkeypatch.setattr(vision, "SETTINGS_SOURCE",
+                            lambda: {"mode": mode, "preferred_cloud": preferred, "ollama_url": ""})
+        return confirmation.describe("pc.screen.describe", {})["preview"].get("note", "")
+
+    assert note("AUTO") == "Quem vê a imagem: Groq. Se falhar: Google."
+    assert note("CLOUD", "google") == "Quem vê a imagem: Google."
+    assert note("LOCAL") == "Quem vê a imagem: um modelo de visão no teu PC."
+    assert note("CLOUD", "mistral") == ""               # no key: nobody will see it
+    assert net.calls == [] and net.listed == []         # a card never waits for the network
+    # Nobody is left out because of a moment ago: the picture could still go there.
+    net.list_errors = {"groq": "network_error: ConnectError"}
+    monkeypatch.setattr(vision, "SETTINGS_SOURCE",
+                        lambda: {"mode": "AUTO", "preferred_cloud": "groq", "ollama_url": ""})
+    vision.candidates()
+    assert vision.destination_note() == "Quem vê a imagem: Groq. Se falhar: Google."
 
 
 def test_a_declined_confirmation_sees_nothing(fake_screen, net):

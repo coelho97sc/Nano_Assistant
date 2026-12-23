@@ -185,8 +185,10 @@ result.
 **Screen vision and image attachments send a picture.** This is the one place
 where pixels leave the PC, so it follows the provider mode you chose: in LOCAL
 mode only a vision model installed in Ollama is used and nothing leaves the
-computer; in AUTO or CLOUD the picture goes to your cloud provider (Groq,
-Mistral or Google). Seeing the screen is off by default (Definições →
+computer, and no cloud is contacted even to list its models; in CLOUD the
+picture goes to the provider you chose; in AUTO it goes to your preferred
+provider (Groq, Mistral or Google) and, if that one cannot read it, to the next
+one you have a key for. The approval card names them. Seeing the screen is off by default (Definições →
 Privacidade → "Ver o ecrã com IA"), always asks first, never looks at password
 managers or authenticators, and keeps no image. An attached image or PDF is
 turned into text before the question is stored, so the database never holds
@@ -432,7 +434,7 @@ its own: it asks the PC, and the PC answers.
 | Your messages, agenda, memory and approvals | To **your PC only**, sealed with AES-256-GCM (at home over the Wi-Fi; away from home through NANO's relay, which cannot read them). From the PC on, the same rules as above apply |
 | What you **say** to the microphone | To **Android's own speech recognition** (on most phones, Google's). Depending on the phone and on whether offline speech is installed, the audio may be processed on Google's servers. NANO never receives or keeps the audio, only the words |
 | Answers read aloud | Android's text-to-speech engine, usually on the phone |
-| A photo from the camera | To your PC, sealed. The PC describes it with a local vision model first; otherwise the cloud vision provider you use sees it (the card on the phone says which). The photo is not stored, only the description |
+| A photo from the camera | To your PC, sealed. The PC describes it with a local vision model first; otherwise your cloud vision provider sees it, and in AUTO the next one you have a key for if the first cannot (when the PC asks for the photo, the card on the phone names them). The photo is not stored, only the description |
 | The pairing QR | Read by Google's code scanner (Google Play services); the app itself has no camera permission for this |
 | Update check | GitHub, as on the PC |
 | The phone's key | The Android Keystore, excluded from backups |

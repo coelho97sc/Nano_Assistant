@@ -337,8 +337,10 @@ def test_a_photo_promised_to_stay_on_the_pc_never_goes_to_a_cloud_model(monkeypa
         return {"choices": [{"message": {"content": "um gato"}}]}
 
     monkeypatch.setattr(vision, "TRANSPORT", transport)
-    monkeypatch.setattr(vision, "candidates",
-                        lambda settings=None, prefer_local=False: [("ollama", "llava"), ("groq", "x")])
+    monkeypatch.setattr(vision, "local_vision_models", lambda url=None: ["llava"])
+    monkeypatch.setattr(vision, "API_KEY", lambda provider: "k")
+    monkeypatch.setattr(vision, "MODEL_LISTER",
+                        lambda provider, key: ([{"id": "qwen3.8 gemini-flash", "vision": True}], None))
     monkeypatch.setattr(vision, "_request", lambda provider, model, *a: ("POST", f"http://{provider}:11434"
                                                                          if provider == "ollama"
                                                                          else "https://groq", {}, {}))

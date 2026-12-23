@@ -1205,8 +1205,9 @@ def pc_screen_describe(arguments: dict[str, Any]) -> dict:
         if mode not in ocr.OCR_MODES:
             raise PCControlError("invalid_input", f"'{mode}' não é um modo conhecido.",
                                  allowed=list(ocr.OCR_MODES))
-        if not vision.candidates():
-            raise PCControlError("unavailable", vision.no_model_message())
+        seen_by = vision.status()
+        if not seen_by["available"]:
+            raise PCControlError("unavailable", seen_by["message"])
 
         window = None
         if mode == "window":
@@ -1243,7 +1244,7 @@ def pc_screen_describe(arguments: dict[str, Any]) -> dict:
         if not result["ok"]:
             raise PCControlError("unavailable" if result["error"] == "no_vision_model" else "failed",
                                  result["message"])
-        where = "no teu PC" if result["local"] else f"com {result['provider']}"
+        where = "no teu PC" if result["local"] else f"com {vision.provider_label(result['provider'])}"
         return ok("described", f"Vi {shot['subject']} ({where}).",
                   subject=shot["subject"], text=result["text"], provider=result["provider"],
                   model=result["model"], local=result["local"], masked=result["masked"],

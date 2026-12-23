@@ -168,6 +168,9 @@ def local_vision(monkeypatch):
 
     monkeypatch.setattr(vision, "TRANSPORT", transport)
     monkeypatch.setattr(vision, "API_KEY", lambda provider: "gsk_test" if provider == "groq" else "")
+    monkeypatch.setattr(vision, "MODEL_LISTER", lambda provider, key: (["qwen/qwen3.8-27b"], None))
+    monkeypatch.setattr(vision, "_CATALOGUE", {})
+    monkeypatch.setattr(vision, "_SET_ASIDE", set())
     monkeypatch.setattr(vision, "SETTINGS_SOURCE", lambda: {
         "mode": "AUTO", "preferred_cloud": "groq", "ollama_url": "http://127.0.0.1:11434",
         "local_enabled": True})
@@ -194,6 +197,16 @@ def test_look_describes_the_photo_and_keeps_nothing(broker, phone, local_vision)
     assert not _went_to_groq(local_vision)
 
 
+def test_the_card_names_every_cloud_the_photo_may_reach(local_vision, monkeypatch):
+    assert phone_camera._seen_by() == {"provider": "ollama", "local": True}
+    monkeypatch.setattr(vision, "local_vision_models", lambda url=None: [])
+    assert phone_camera._seen_by() == {"provider": "groq", "local": False}
+    monkeypatch.setattr(vision, "API_KEY", lambda provider: "key")
+    seen_by = phone_camera._seen_by()
+    assert seen_by == {"provider": "Groq/Mistral/Google", "local": False}
+    assert len(seen_by["provider"]) <= 20               # what the card has room for
+
+
 def test_look_says_why_when_the_person_says_no(broker, phone, local_vision):
     out: dict = {}
     thread = threading.Thread(target=lambda: out.update(phone_camera.look("x", broker)))
@@ -205,7 +218,8 @@ def test_look_says_why_when_the_person_says_no(broker, phone, local_vision):
 
 
 def test_without_a_vision_model_the_phone_is_not_even_asked(broker, phone, monkeypatch):
-    monkeypatch.setattr(vision, "candidates", lambda *a, **k: [])
+    monkeypatch.setattr(vision, "SETTINGS_SOURCE", lambda: {"mode": "CLOUD", "preferred_cloud": "groq"})
+    monkeypatch.setattr(vision, "API_KEY", lambda provider: "")
     out = phone_camera.look("x", broker)
     assert out["ok"] is False and out["status"] == "unavailable"
     assert phone.events == []
