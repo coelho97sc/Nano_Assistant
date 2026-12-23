@@ -2456,6 +2456,9 @@ def update_setting(key: str, value) -> dict:
         if value:
             # Conversations that happened while it was off get their recaps now.
             memory_stack._defer(memory_stack.backfill_recaps)  # noqa: SLF001
+    elif key == "reduce_motion":
+        # The island is another window: it cannot see the app's own page.
+        _desktop_emit("ui_motion", {"reduceMotion": value is True})
     elif key == "tts_voice" or key in speech_engines.KEYS:
         _apply_tts_voice()
         # A new choice gets a fresh start: no engine stays skipped because of
@@ -3958,7 +3961,10 @@ def _emit_stream_chunk(msg_id: str, chunk: str):
 
 def _emit_stream_end(msg_id: str, result: dict):
     _notify_ui("on_stream_end", msg_id, result)
-    _desktop_emit("chat_activity", {"phase": "done"})
+    # A turn that ended is not always a turn that was answered: the reply may be
+    # the reason there is none. "Pronto" would say the opposite.
+    failed = result.get("ok") is False or (result.get("meta") or {}).get("unanswered") is True
+    _desktop_emit("chat_activity", {"phase": "error" if failed else "done"})
 
 def _emit_stream_error(msg_id: str, code: str, detail: str = ""):
     """A model/provider failure, as distinct from the bridge being down."""
@@ -4035,7 +4041,8 @@ def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str):
                           **response_meta.for_message(getattr(brain, "last_metadata", {}))})
         except Exception:
             logger.exception("Falha a guardar o turno de voz")
-    _notify_ui("on_voice_exchange", turn_id, user_text, assistant_text)
+    _notify_ui("on_voice_exchange", turn_id, user_text, assistant_text,
+               not response_meta.went_unanswered(getattr(brain, "last_metadata", {})))
 
 def _emit_wake_detected(transcript: str = ""):
     """Best-effort UI notification. The chime is the guaranteed feedback."""
@@ -4173,6 +4180,9 @@ def _on_voice_turn_finished(source: str, future) -> None:
     _desktop_emit("voice_turn_ended", {
         "source": source,
         "ok": bool(result.get("ok")),
+        # False when what was said aloud is why there is no answer.
+        "answered": bool(result.get("ok")) and not response_meta.went_unanswered(
+            getattr(brain, "last_metadata", {})),
         "cancelled": bool(result.get("cancelled")),
         "spoken": bool(result.get("spoken")),
         # A short machine-readable reason. Never a traceback and never a
@@ -4834,7 +4844,9 @@ async def _process_message(user_text: str, msg_id: str | None = None,
             # A 429 is a state the UI shows in its own affordance, not a wall
             # of red text inside the answer.
             _emit_rate_limited(msg_id, rate_limit)
-        full_response = full_response.strip() or tr("Desculpa, não consegui gerar uma resposta.")
+        full_response = full_response.strip()
+        came_empty = not full_response
+        full_response = full_response or tr("Desculpa, não consegui gerar uma resposta.")
         # ONE shaping, used for BOTH the live payload and the stored row.
         #
         # The Brain's scratchpad is not shippable: it carries the provider's own
@@ -4843,6 +4855,8 @@ async def _process_message(user_text: str, msg_id: str | None = None,
         # forever, and using the same call for the wire and the database is what
         # makes the panel identical before and after the thread is reopened.
         safe_meta = response_meta.for_message(getattr(brain, "last_metadata", {}))
+        if came_empty:
+            safe_meta["unanswered"] = True
         if memory_stack.ready:
             # The SAME owner the question was written to. If that thread was
             # deleted while the answer was streaming the store drops this row
@@ -5222,7 +5236,8 @@ def main():
     # server itself before showing a window: this is an announcement, not a
     # readiness claim.
     _desktop_emit("backend_started", {"port": port, "mode": str(args.mode).lower(),
-                                      "lang": i18n.current()})
+                                      "lang": i18n.current(),
+                                      "reduceMotion": user_settings.get("reduce_motion", False) is True})
     _emit_wake_state()
 
     # The control plane carries the whole approval surface -- confirm_action,
