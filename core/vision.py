@@ -314,7 +314,8 @@ def _pick_vision_models(provider: str, models: Iterable[Any]) -> list[str]:
         if rank is None:
             continue
         unstable = "preview" in lowered or "-exp" in lowered
-        order = (bool(record.get("deprecated")), rank, unstable, tuple(-part for part in _version(lowered)), lowered)
+        newest_first = tuple(-part for part in _version(lowered))
+        order = (bool(record.get("deprecated")), rank, unstable, newest_first, lowered)
         ranked.append((order, model_id, [str(name) for name in record.get("aliases") or []]))
     ranked.sort(key=lambda entry: entry[0])
     out: list[str] = []
@@ -689,5 +690,5 @@ def describe(image_b64: str, mime: str = "image/png", *, question: str | None = 
 
 
 __all__ = ["IMAGE_MIME_TYPES", "MAX_DESCRIPTION_CHARS", "MAX_IMAGE_BYTES", "VisionError",
-           "candidates", "check_image", "clouds_that_may_see", "describe", "destination_note", "is_ollama_vision_model",
-           "local_vision_models", "provider_label", "set_settings_source", "status"]
+           "candidates", "check_image", "clouds_that_may_see", "describe", "destination_note",
+           "is_ollama_vision_model", "local_vision_models", "provider_label", "set_settings_source", "status"]
