@@ -50,7 +50,7 @@ const STATE_TONE: Record<string, string> = {
 const STATE_LABEL: Record<string, string> = {
   READY: t("Pronto"),
   WORKING: t("A trabalhar"),
-  PROCESSING: t("A processar"),
+  PROCESSING: t("A pensar"),
   LISTENING: t("A ouvir"),
   WAITING: t("Em espera"),
   APPROVAL_REQUIRED: t("Precisa de autorização"),

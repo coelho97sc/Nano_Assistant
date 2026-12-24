@@ -351,7 +351,7 @@ app.whenReady().then(async () => {
        'indicators=' + countThinking() + ' :: ' +
        qa('.thinking').map((el) => el.textContent.trim()).join(' | '));
     ok('Nubi is the pending answer\'s avatar, and she is thinking',
-       !!qa('.msg--assistant').slice(-1)[0]?.querySelector('.msg__avatar.nubi--thinking'),
+       !!qa('.msg--assistant').slice(-1)[0]?.querySelector('.msg__avatar .nubi--thinking'),
        qa('.msg--assistant').slice(-1)[0]?.querySelector('.msg__head')?.innerHTML.slice(0, 160) || 'no bubble');
 
     /* Tool activity used to be the reason the second indicator existed. It has
@@ -404,8 +404,10 @@ app.whenReady().then(async () => {
        'indicators=' + countThinking());
     const doneTitle = qa('.msg--assistant').slice(-1)[0]?.querySelector('.tool-card__title')?.textContent?.trim();
     ok('a finished PC action keeps its plain name', doneTitle === 'Ver o volume', String(doneTitle));
+
+    /* Her "done" face is a moment, not a state: nubi-drive.js measures it. */
     ok('once answered, Nubi is calm again',
-       !!qa('.msg--assistant').slice(-1)[0]?.querySelector('.msg__avatar.nubi--calm'),
+       !!await waitFor(() => qa('.msg--assistant').slice(-1)[0]?.querySelector('.msg__avatar .nubi--calm')),
        qa('.msg--assistant').slice(-1)[0]?.querySelector('.msg__head')?.innerHTML.slice(0, 160) || 'no bubble');
 
     /* "LER EM VOZ ALTA" under an answer (never under the user's own message).
@@ -886,9 +888,9 @@ app.whenReady().then(async () => {
          'before=' + inModeBeforeNew + ' after=' + qa('.chat-item__check').length);
 
       /* NUBI, THE MASCOT (on by default): the new, empty chat greets with
-         her smiling, in place of the N. */
-      ok('Nubi greets on the empty chat, smiling',
-         !!q('.chat-hero .chat-hero__nubi.nubi--happy') && !q('.chat-hero img.nano-mark'),
+         her, large and calm, in place of the N. */
+      ok('Nubi greets on the empty chat',
+         !!q('.chat-hero .nubi--large.nubi--calm') && !q('.chat-hero img.nano-mark'),
          q('.chat-hero')?.innerHTML.slice(0, 160) || 'no hero');
 
       /* Escape leaves selection mode. */

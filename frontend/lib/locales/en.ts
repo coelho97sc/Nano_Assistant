@@ -902,7 +902,7 @@ export const EN: Record<string, string> = {
   "Passos do {0}": "Steps of {0}",
   "pede confirmação": "asks first",
   "A trabalhar": "Working",
-  "A processar": "Processing",
+  "A pensar": "Thinking",
   "A ouvir": "Listening",
   "Em espera": "Waiting",
   "Precisa de autorização": "Needs approval",

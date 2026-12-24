@@ -1519,6 +1519,7 @@ class Brain(TaskChains, ExternalCaution):
                     "content": self._tool_result_for_model(call["name"], result),
                 })
 
+        self.last_metadata["unanswered"] = True
         yield tr("Atingi o limite de operações encadeadas. Podes reformular o pedido?")
         outcome["done"] = True
 
@@ -2732,6 +2733,7 @@ class Brain(TaskChains, ExternalCaution):
                                 "Local model leaked a tool call as content (%d chars); "
                                 "replaced with a clean message.", len(text))
                             self.last_metadata["local_malformed_tool_call"] = True
+                            self.last_metadata["unanswered"] = True
                             text = tr("Não consegui completar esse pedido com o modelo local. "
                                       "Tenta outra vez daqui a pouco.")
                         sources = self._research_sources_note()
@@ -2830,4 +2832,5 @@ class Brain(TaskChains, ExternalCaution):
                         local_attempt["outcome"] = "other"
                         self._rollback_turn()
                     return
+            self.last_metadata["unanswered"] = True
             yield tr("Atingi o limite de operações encadeadas offline. Podes reformular o pedido?")

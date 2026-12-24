@@ -186,7 +186,7 @@ conversas fica à esquerda, e a cápsula de voz funciona fora da janela principa
 | **Second Brain** | Nós e relações derivados das memórias ativas, num grafo 3D |
 | **Voz** | Hotkey global e "Ei Nano", STT local com faster-whisper, voz Microsoft, voz offline (Piper/Kokoro, com a voz inglesa "mordomo" calma e elegante) ou ElevenLabs; no modo LOCAL só vozes do PC |
 | **Ilha do NANO** | Modo ambiente no topo do ecrã: estado da voz, música, volume, lembretes e aprovações |
-| **Nubi, a mascote** | Uma pequena nuvem com cara na ilha, no chat e no modo de voz: ouve, pensa e sorri com o estado real do NANO (desligável) |
+| **Nubi, a mascote** | Uma pequena nuvem com cara na ilha, no chat e no modo de voz, com seis expressões que seguem o estado real do NANO: parada, a ouvir, a pensar, a falar, feito e problema (desligável) |
 | **Proativo** | Resumo da manhã com o tempo, avisos do PC, sugestões e rotinas com hora, com um filtro anti-incómodo |
 | **Tarefas** | Planos de vários passos, protocolos e rotinas por voz, com paragem de emergência |
 | **Investigação** | Investigação profunda com relatório, citações e fontes |
@@ -437,16 +437,21 @@ no NANO, nunca na ilha. Cada estado vem de um evento real do backend. Ver
 ### Nubi, a mascote
 
 <p align="center">
-  <img src="docs/assets/screenshots/nano-nubi.png" alt="A Nubi, a mascote do NANO: a sorrir no ecrã inicial, no modo de voz e na ilha a pensar e a falar" width="700" />
+  <img src="docs/assets/screenshots/nano-nubi.png" alt="A Nubi, a mascote do NANO: parada no ecrã inicial, a falar no modo de voz, e na ilha a pensar, com o trabalho feito e com um problema; a ouvir, a ilha mostra o microfone" width="700" />
 </p>
 
-A **Nubi** é a mascote do NANO: uma pequena nuvem branca e azul, macia como o
-símbolo N. Aparece na ilha (em vez do N), como avatar das respostas no chat, a
-cumprimentar no ecrã inicial e grande no modo de voz. A cara segue o estado
-real: a ouvir, a pensar enquanto a resposta não chega e a sorrir enquanto o
-NANO fala. Enquanto o microfone está aberto a ilha continua a mostrar o
-microfone, para que isso nunca fique escondido. Desliga-se em **Definições →
-Geral → Modo desktop → Mascote (Nubi)**, e aí volta o símbolo N.
+A **Nubi** é a mascote do NANO: uma pequena nuvem branca e azul, com o mesmo
+material do símbolo N. Aparece na ilha (em vez do N), como avatar das respostas
+no chat, no ecrã inicial e grande no modo de voz. Tem seis expressões, que
+seguem sempre um estado real: parada, a ouvir, a pensar, a falar, feito e
+problema (com um aviso âmbar, nunca a sorrir). Ao lado está sempre o estado
+escrito. Enquanto o microfone está aberto a ilha continua a mostrar o
+microfone, para que isso nunca fique escondido.
+
+Em ponto pequeno é um desenho mais simples, que não se mexe. Em ponto grande só
+pisca os olhos de vez em quando, e **Reduzir animações** para tudo, também na
+ilha. Desliga-se em **Definições → Geral → Modo desktop → Mascote (Nubi)**: volta
+o símbolo N, do mesmo tamanho e no mesmo sítio.
 
 Documentação: [Voice](docs/VOICE.md) · [Speech Accuracy](docs/architecture/SPEECH_ACCURACY.md)
 

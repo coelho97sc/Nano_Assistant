@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Iterable
 
-from core import listening, speech_engines, speech_filter
+from core import listening, response_meta, speech_engines, speech_filter
 from core.wake_word import WakeWordEngine
 from core.wake_phrase import WakePhraseEngine, WakePhraseState
 
@@ -1459,11 +1459,13 @@ class VoiceRuntime:
         # UI notifications, injected by the host so this module never imports
         # eel. Absent hooks are simply not called.
         self._on_phase: Callable[[str, str], None] | None = None
-        self._on_exchange: Callable[[str, str, str], None] | None = None
+        self._on_exchange: Callable[[str, str, str, bool], None] | None = None
         self._on_activation: Callable[[str], None] | None = None
         # The reply being spoken WHILE the Brain still writes it (see
         # SentenceSpeaker). Set only for the length of one exchange.
         self._live_speaker: "SentenceSpeaker | None" = None
+        #: Whether the last reply was an answer, or the reason there is none.
+        self._answered = True
 
     # ------------------------------------------------------------- observers
 
@@ -1471,7 +1473,7 @@ class VoiceRuntime:
         self,
         *,
         on_phase: Callable[[str, str], None] | None = None,
-        on_exchange: Callable[[str, str, str], None] | None = None,
+        on_exchange: Callable[[str, str, str, bool], None] | None = None,
         on_activation: Callable[[str], None] | None = None,
     ) -> None:
         """Attach the host's UI notifications to the voice turn.
@@ -1492,11 +1494,11 @@ class VoiceRuntime:
         except Exception:
             logger.debug("voice phase notification failed: %s", phase, exc_info=True)
 
-    def _exchange(self, turn_id: str, user_text: str, assistant_text: str) -> None:
+    def _exchange(self, turn_id: str, user_text: str, assistant_text: str, answered: bool = True) -> None:
         if self._on_exchange is None:
             return
         try:
-            self._on_exchange(turn_id, user_text, assistant_text)
+            self._on_exchange(turn_id, user_text, assistant_text, answered)
         except Exception:
             logger.debug("voice exchange notification failed", exc_info=True)
 
@@ -1587,6 +1589,7 @@ class VoiceRuntime:
 
     async def _direct_chat(self, text: str) -> str:
         if self.brain is None:
+            self._answered = False
             return "O NANO não está disponível no momento."
         chunks: list[str] = []
         try:
@@ -1605,7 +1608,12 @@ class VoiceRuntime:
             speaker = getattr(self, "_live_speaker", None)
             if speaker is not None:
                 speaker.feed(token)
-        return "".join(chunks).strip() or "Não consegui responder a esse pedido no momento."
+        said = "".join(chunks).strip()
+        # Asked here and nowhere later: by the time this has been spoken, a
+        # typed or phone turn may have replaced the Brain's record of it.
+        self._answered = bool(said) and not response_meta.went_unanswered(
+            getattr(self.brain, "last_metadata", None))
+        return said or "Não consegui responder a esse pedido no momento."
 
     async def process_request(self, transcript: str, *, session_context: dict | None = None) -> dict:
         normalized = self._normalize_request(transcript, session_context=session_context)
@@ -1625,11 +1633,12 @@ class VoiceRuntime:
         # the policy, the permissions and the guardrails, so a gate in front of
         # it only ever took working requests away.
         self.session.thinking()
+        self._answered = True
         response = await self._direct_chat(normalized["text"])
         self.session.cancel()
         # The transcript travels with the result so the UI can show what
         # was actually said rather than the wake phrase that preceded it.
-        return {"ok": True, "mode": "quick", "response": response,
+        return {"ok": True, "mode": "quick", "response": response, "answered": self._answered,
                 "transcript": normalized["text"], "task": None}
 
     async def speak_response(self, text: str) -> bool:
@@ -2079,7 +2088,7 @@ class VoiceRuntime:
             result["turn_id"] = turn_id
             self._exchange(turn_id,
                            str(result.get("transcript") or transcript or ""),
-                           str(response))
+                           str(response), result.get("answered") is not False)
 
             should_speak, reason = self.speaking_decision(source, str(response), speak=speak)
             tts_enabled, voice_reply_tts = self._tts_settings()

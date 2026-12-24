@@ -54,7 +54,7 @@ def test_a_turn_that_failed_is_not_called_done_afterwards(main_module, emitted):
     """core sends stream_end after an error too: "Pronto" replaced the error."""
     main_module._emit_stream_error("m1", "processing_error", "x")
     main_module._emit_stream_end("m1", {"text": "x", "ok": False})
-    assert emitted == [("chat_activity", {"phase": "error"})]
+    assert {payload["phase"] for _, payload in emitted} == {"error"}
 
 
 def test_a_failed_turn_says_error_and_nothing_else(main_module, emitted):

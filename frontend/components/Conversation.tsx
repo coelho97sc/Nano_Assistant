@@ -12,12 +12,10 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Icon from "./Icon";
-import NanoLogo from "./NanoLogo";
-import Nubi from "./Nubi";
+import NanoFace from "./NanoFace";
 import { Button, formatTime } from "./ui";
 import { BRAND_NAME } from "../lib/brand";
 import { call } from "../lib/backend";
-import { useMascot } from "../lib/desktop";
 import { t } from "../lib/i18n";
 import {
   ACCEPT, MAX_FILES, formatSize, readAttachment,
@@ -69,6 +67,8 @@ export interface ResponseMeta {
   attempted_model?: string;
   local_model?: string;
   retry_in_seconds?: number;
+  /** The words of this turn are the reason there is no answer. */
+  unanswered?: boolean;
   tools_offered?: number;
   tools_available?: number;
   prompt_tokens?: number;
@@ -153,6 +153,9 @@ export interface Message {
   tools?: ToolEvent[];
   error?: boolean;
   meta?: ResponseMeta;
+  /** A spoken turn whose words say why there is no answer (typed ones carry
+   *  the same fact in `meta`). See wentWrong. */
+  unanswered?: boolean;
   clarification?: Clarification;
   /** Files sent with a user turn: names, sizes and kinds only. */
   attachments?: AttachmentSummary[];
@@ -820,6 +823,31 @@ function initialsOf(name?: string | null): string | null {
   return parts.slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
+/** This turn failed, or its words are the reason there is no answer (no key, no
+ *  internet, a spent quota): the backend knows which, in core/response_meta.py. */
+export function wentWrong(message: Message): boolean {
+  return Boolean(message.error || message.unanswered || message.meta?.unanswered);
+}
+
+/** How long the pleased face stays after an answer ends. */
+const DONE_MS = 1600;
+
+/** True for a moment after an answer ends well while it is on screen. Turns
+ *  read back from an old conversation never streamed here, so never set it. */
+function useJustDone(streaming: boolean, unfinished: boolean): boolean {
+  const [done, setDone] = useState(false);
+  const was = useRef(streaming);
+  useEffect(() => {
+    const ended = was.current && !streaming && !unfinished;
+    was.current = streaming;
+    setDone(ended);
+    if (!ended) return;
+    const timer = window.setTimeout(() => setDone(false), DONE_MS);
+    return () => window.clearTimeout(timer);
+  }, [streaming, unfinished]);
+  return done;
+}
+
 /**
  * One turn, laid out the way Chatbot UI lays out a message: a header with the
  * speaker's avatar and name, then the content, in the same reading column for
@@ -848,7 +876,9 @@ function MessageBubble({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const isUser = message.role === "user";
-  const mascot = useMascot();
+  const failed = wentWrong(message);
+  // "Qual delas?" is a question back, not a finished job.
+  const justDone = useJustDone(Boolean(message.streaming), failed || Boolean(message.clarification));
   const text = isUser ? message.content : cleanAssistantText(message.content);
   const initials = initialsOf(userName);
 
@@ -875,6 +905,14 @@ function MessageBubble({
   // The latest answer keeps its actions visible, as in every chat app; older
   // turns reveal theirs on hover and on keyboard focus.
   const pinned = Boolean(onRetry);
+  /* The face beside NANO's name follows this turn's real state: worried when
+     it failed (never a smile over an error), thinking until the first word,
+     speaking while this answer is being read aloud, pleased for a moment when
+     it ends. Each is also said in words by the turn itself. */
+  const mood = failed ? "error"
+    : message.streaming && !text ? "thinking"
+      : readAloud?.readingId === message.id ? "speaking"
+        : justDone ? "done" : "calm";
 
   return (
     <article className={`msg msg--${message.role}${message.error ? " msg--error" : ""}`}>
@@ -883,11 +921,8 @@ function MessageBubble({
           <span className="msg__avatar msg__avatar--user" aria-hidden="true">
             {initials ?? <Icon name="user" size={14} />}
           </span>
-        ) : mascot ? (
-          // While the answer is on its way she thinks; then she is calm again.
-          <Nubi size={24} mood={message.streaming && !text ? "thinking" : "calm"} className="msg__avatar" />
         ) : (
-          <NanoLogo size={22} className="msg__avatar" />
+          <NanoFace size={24} mood={mood} className="msg__avatar" />
         )}
         <span className="msg__author">{isUser ? (userName || t("Tu")) : BRAND_NAME}</span>
         <span className="msg__time">{formatTime(message.timestamp)}</span>
@@ -1075,7 +1110,6 @@ export function Conversation({
   /** Send a clarification choice as the next message. */
   onChoose?: (reply: string) => void;
 }) {
-  const mascot = useMascot();
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   /* FOLLOW THE ANSWER ONLY WHILE THE READER IS AT THE END.
@@ -1138,9 +1172,7 @@ export function Conversation({
             below it (rendered by the shell). No dashboard and no cards: the
             one thing to do here is start talking. */}
         <div className="chat-hero">
-          {mascot
-            ? <Nubi size={84} mood="happy" className="chat-hero__mark chat-hero__nubi" />
-            : <NanoLogo size={56} className="chat-hero__mark" />}
+          <NanoFace size={92} className="chat-hero__mark" />
           <h1 className="chat-hero__title">{greeting(userName)}</h1>
           <p className="chat-hero__sub">{t("Como posso ajudar?")}</p>
           {connecting && (
@@ -1179,9 +1211,7 @@ export function Conversation({
         })}
         {standalone && (
           <div className="thinking thinking--standalone" role="status" aria-live="polite">
-            {mascot
-              ? <span className="thinking__nubi" aria-hidden="true"><Nubi size={26} mood="thinking" /></span>
-              : <span className="thinking__mark" aria-hidden="true"><NanoLogo size={22} /></span>}
+            <NanoFace size={24} mood="thinking" className="thinking__face" />
             <span className="thinking__text">{status?.trim() || t("A pensar…")}</span>
           </div>
         )}

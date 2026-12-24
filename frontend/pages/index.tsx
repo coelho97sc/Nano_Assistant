@@ -36,7 +36,7 @@ import { BRAND_NAME } from "../lib/brand";
 import FirstRunGuide from "../components/FirstRunGuide";
 import DiagnosticsPanel from "../components/DiagnosticsPanel";
 import {
-  Composer, Conversation, Message, SidePanel, ToolEvent, cleanAssistantText, refreshRecallTitles,
+  Composer, Conversation, Message, SidePanel, ToolEvent, cleanAssistantText, refreshRecallTitles, wentWrong,
   type PanelDoc, type NoticeAction, type NoticeInfo,
 } from "../components/Conversation";
 import {
@@ -637,13 +637,13 @@ export default function Home() {
 
     // A completed voice turn. Carries its own turn id so a retry or a repeated
     // phrase cannot insert the exchange twice.
-    expose((turnId: string, userText: string, assistantText: string) => {
+    expose((turnId: string, userText: string, assistantText: string, answered?: boolean) => {
       setMessages((prev) => {
         if (prev.some((m) => m.id === turnId)) return prev;
         return [
           ...prev,
           { id: userMessageId(turnId), role: "user", content: userText, timestamp: new Date() },
-          { id: turnId, role: "assistant", content: assistantText, timestamp: new Date() },
+          { id: turnId, role: "assistant", content: assistantText, timestamp: new Date(), unanswered: answered === false },
         ];
       });
       // A spoken turn is persisted into the same thread as a typed one, so the
@@ -1287,7 +1287,8 @@ export default function Home() {
     const last = messages[messages.length - 1];
     const raw = last?.role === "assistant" && !last.streaming ? cleanAssistantText(last.content) : "";
     const answer = raw.replace(/```[\s\S]*?```/g, "").replace(/[*_`#>|]/g, "").replace(/[-:]{3,}/g, "").replace(/\s+/g, " ").trim();
-    return { question, answer: answer.length > 600 ? `${answer.slice(0, 600)}…` : answer };
+    return { question, answer: answer.length > 600 ? `${answer.slice(0, 600)}…` : answer,
+             failed: last?.role === "assistant" && !last.streaming && wentWrong(last) };
   }, [messages]);
   const pendingCount = commandCenter?.permissions?.length ?? 0;
   const agentState = readiness?.agent.state ?? (gaveUp ? "BACKEND_OFFLINE" : "UNKNOWN");
@@ -1869,8 +1870,10 @@ export default function Home() {
         phase={voicePhase?.phase}
         listening={listening}
         voiceReady={ready && readiness?.voice.state === "READY" && !thinking}
+        answering={thinking}
         lastQuestion={voiceLast.question}
         lastAnswer={voiceLast.answer}
+        lastFailed={voiceLast.failed}
         onTalk={startVoice}
         onStop={listening ? cancelVoice : stopWork}
         onClose={() => setVoiceModeOpen(false)}

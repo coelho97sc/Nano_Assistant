@@ -122,6 +122,8 @@ let islandLastSent = '';
 let islandReady = false;
 /** 'en' or 'pt': the interface language the backend resolved. */
 let islandLanguage = null;
+/** "Reduzir animações", as the backend last said it (applyReduceMotion). */
+let islandReduceMotion = false;
 let frontendReady = false;
 let lastErrorCode = null;
 /** Automatic updates (lib/updater.js). Created once the app is ready. */
@@ -374,6 +376,17 @@ async function stopBackend() {
   }
 }
 
+/**
+ * "Reduzir animações" (Settings), as the backend stores it. It arrives when
+ * the backend starts and each time it changes, so the island follows it even
+ * while the main window, the only other place that knows, is hidden.
+ */
+function applyReduceMotion(payload) {
+  if (!payload || typeof payload.reduceMotion !== 'boolean') return;
+  islandReduceMotion = payload.reduceMotion;
+  renderIsland();
+}
+
 /* ── Backend events -> overlay ──────────────────────────────────────────── */
 
 function onBackendEvent(event, payload) {
@@ -386,6 +399,7 @@ function onBackendEvent(event, payload) {
     applyOverlayView(overlayState.fromTurnEnd(payload));
     return;
   }
+  if (event === 'backend_started') applyReduceMotion(payload);
   if (event === 'backend_started' || event === 'ui_language') {
     if (payload && typeof payload.lang === 'string') {
       islandLanguage = island.languageOf(payload.lang);
@@ -393,6 +407,10 @@ function onBackendEvent(event, payload) {
       renderIsland();
       refreshTrayMenu();
     }
+    return;
+  }
+  if (event === 'ui_motion') {
+    applyReduceMotion(payload);
     return;
   }
   if (event === 'wake_state') {
@@ -965,7 +983,10 @@ function currentIslandView() {
   if (view && view.layer === 'idle' && wakeState.listening) view.wake = wakeDisplayPhrase();
   const shown = view ? island.translate(view, islandLanguage || systemLanguage()) : null;
   // Nubi in place of the N mark (the island page picks her face by state).
-  if (shown) shown.mascot = shellState.mascot !== false;
+  if (shown) {
+    shown.mascot = shellState.mascot !== false;
+    shown.reduceMotion = islandReduceMotion;
+  }
   return shown;
 }
 
@@ -1855,7 +1876,7 @@ module.exports = {
     reset: () => {
       clearTimeout(overlayHideTimer); clearTimeout(overlayExitTimer); clearTimeout(islandExpiryTimer);
       overlayHideTimer = null; overlayExitTimer = null; islandExpiryTimer = null;
-      islandStack = new island.IslandStack(); islandLastSent = ''; islandReady = false; islandLanguage = null;
+      islandStack = new island.IslandStack(); islandLastSent = ''; islandReady = false; islandLanguage = null; islandReduceMotion = false;
       overlayWindow = null; mainWindow = null; overlayReady = false;
       pendingOverlayView = null; isQuitting = false;
       frontendReady = false; lastErrorCode = null;
