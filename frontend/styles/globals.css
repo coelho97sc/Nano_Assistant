@@ -821,11 +821,9 @@ kbd {
   flex: none; display: flex; align-items: center; gap: var(--sp-2);
   padding: 8px 12px 10px; border-top: 1px solid var(--border);
 }
-.rail__footer .rail-nav__item { flex: 1; min-width: 0; }
-.rail__version {
-  flex: none; font-size: 11px; color: var(--text-dim);
-  font-variant-numeric: tabular-nums; padding-right: 4px;
-}
+/* "Definições" is never cut: the row keeps its own width and whatever does not
+   fit beside it wraps. The version lives in Definições → Sobre. */
+.rail__footer .rail-nav__item { flex: 1 0 auto; width: auto; }
 .rail[data-mode="collapsed"] .rail__footer { justify-content: center; padding: 8px 0 12px; }
 .rail[data-mode="collapsed"] .rail__footer .rail-nav__item { flex: none; }
 

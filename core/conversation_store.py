@@ -604,7 +604,7 @@ class ConversationStore:
             return
         self.index.upsert(
             f"message:{message_id}", kind="message", scope=str(conversation_id),
-            title="Utilizador" if role == "user" else "Nano", body=text,
+            title="Utilizador" if role == "user" else "NANO", body=text,
             created_at=stamp,
             metadata={"messageId": message_id, "role": role,
                       "conversationId": str(conversation_id)})

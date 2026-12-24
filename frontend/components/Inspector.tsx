@@ -22,6 +22,7 @@ import {
   StatusIndicator, ToolChip, elapsedSince, formatTime, usageTone,
 } from "./ui";
 import { locale, t } from "../lib/i18n";
+import { toolName } from "../lib/toolNames";
 
 const EVENT_TONE: Record<string, string> = {
   "task.created": "accent", "task.planning": "info", "task.step": "info",
@@ -60,7 +61,8 @@ export function ActivityTimeline({
     <div className="timeline">
       {events.slice(0, limit).map((event, index) => {
         const tone = EVENT_TONE[event.event] ?? "";
-        const detail = event.payload?.tool || event.payload?.title || event.payload?.error || "";
+        const detail = event.payload?.tool ? toolName(String(event.payload.tool))
+          : event.payload?.title || event.payload?.error || "";
         return (
           <div className="tl-item" key={`${event.timestamp}-${index}`}>
             <span className={`tl-dot${tone ? ` tl-dot--${tone}` : ""}`} aria-hidden="true" />
@@ -85,13 +87,15 @@ function isActiveTask(task: TaskRow | null | undefined): task is TaskRow {
 }
 
 export default function ContextPanels({
-  readiness, providers, commandCenter, loading,
+  readiness, providers, commandCenter, loading, advancedMode,
   onOpenTask, onCancelTask, onNavigate,
 }: {
   readiness: ReadinessPayload | null;
   providers: ProviderPayload | null;
   commandCenter: CommandCenterPayload | null;
   loading: boolean;
+  /** Agents and integrations are developer pages: their rows go with them. */
+  advancedMode: boolean;
   onOpenTask: (taskId: string) => void;
   onCancelTask: (taskId: string) => void;
   onNavigate: (view: ViewId) => void;
@@ -165,7 +169,7 @@ export default function ContextPanels({
 
       {/* 2. MODELO & PROVEDOR */}
       <Panel
-        title={t("Modelo & provedor")}
+        title={t("Modelo e serviço de IA")}
         action={<Button variant="ghost" size="sm" onClick={() => onNavigate("integrations")} aria-label={t("Abrir integrações")}>↗</Button>}
       >
         {providers ? (
@@ -197,7 +201,7 @@ export default function ContextPanels({
             <MetricRow label={t("Modo")} value={providers.mode} />
           </>
         ) : (
-          <EmptyState title={t("Sem informação de provedor")} />
+          <EmptyState title={t("Sem informação do serviço de IA")} />
         )}
       </Panel>
 
@@ -219,26 +223,36 @@ export default function ContextPanels({
         ) : null}
       </Panel>
 
-      {/* 4. FERRAMENTAS & AGENTES */}
-      <Panel title={t("Ferramentas & agentes")}>
-        <button type="button" className="metric-row" style={{ background: "none", width: "100%" }}
-                onClick={() => onNavigate("agents")}>
-          <span className="metric-label">{t("Agentes")}</span>
-          <span className="metric-value">{t("{0} registados ›", { 0: agents.length })}</span>
-        </button>
-        <button type="button" className="metric-row" style={{ background: "none", width: "100%" }}
-                onClick={() => onNavigate("integrations")}>
-          <span className="metric-label">{t("Integrações")}</span>
-          <span className="metric-value">{t("ver ›")}</span>
-        </button>
-        {recentTools.length > 0 && (
-          <div className="inline" style={{ marginTop: 6 }}>
-            {recentTools.map((event, index) => (
-              <ToolChip key={index} name={String(event.payload?.tool ?? "tool")} muted={event.event === "tool.failed"} />
-            ))}
-          </div>
-        )}
-      </Panel>
+      {/* 4. FERRAMENTAS & AGENTES. Outside Modo avançado only what NANO did
+          recently stays, in words; with nothing to show the card goes. */}
+      {(advancedMode || recentTools.length > 0) && (
+        <Panel title={advancedMode ? t("Ferramentas & agentes") : t("Ações recentes")}>
+          {advancedMode && (
+            <>
+              <button type="button" className="metric-row" style={{ background: "none", width: "100%" }}
+                      onClick={() => onNavigate("agents")}>
+                <span className="metric-label">{t("Agentes")}</span>
+                <span className="metric-value">{t("{0} registados ›", { 0: agents.length })}</span>
+              </button>
+              <button type="button" className="metric-row" style={{ background: "none", width: "100%" }}
+                      onClick={() => onNavigate("integrations")}>
+                <span className="metric-label">{t("Integrações")}</span>
+                <span className="metric-value">{t("ver ›")}</span>
+              </button>
+            </>
+          )}
+          {recentTools.length > 0 && (
+            <div className="inline" style={{ marginTop: 6 }}>
+              {recentTools.map((event, index) => (
+                <ToolChip key={index}
+                          name={advancedMode ? String(event.payload?.tool ?? "tool")
+                            : toolName(String(event.payload?.tool ?? "tool"))}
+                          muted={event.event === "tool.failed"} />
+              ))}
+            </div>
+          )}
+        </Panel>
+      )}
 
       {/* 5. SAÚDE DO SISTEMA
           This card absorbed the Estado page's separate "Recursos" tiles: they

@@ -42,7 +42,7 @@ export type Section = "general" | "ai" | "voice" | "pccontrol" | "memory" | "pri
 
 const SECTIONS: { value: Section; label: string; hint: string }[] = [
   { value: "general", label: t("Geral"), hint: t("Arranque, janela e aparência") },
-  { value: "ai", label: t("IA"), hint: t("Modo, provedores e modelos") },
+  { value: "ai", label: t("IA"), hint: t("Modo, serviços de IA e modelos") },
   { value: "voice", label: t("Voz"), hint: t("Microfone, atalho e resposta falada") },
   { value: "pccontrol", label: t("PC Control"), hint: t("O que o NANO pode fazer no computador") },
   { value: "memory", label: t("Memória"), hint: t("O que o NANO guarda sobre ti") },
@@ -169,7 +169,7 @@ function DesktopPanel() {
       />
 
       <div style={{ height: 12 }} />
-      <p className="dim" style={{ fontSize: 11, lineHeight: 1.6 }}>{tj("Fechar a janela esconde o NANO no tabuleiro para que o atalho continue a funcionar. Para o encerrar mesmo, usa {0} no menu do tabuleiro.", { 0: <strong>{t("Sair do Nano")}</strong> })}</p>
+      <p className="dim" style={{ fontSize: 11, lineHeight: 1.6 }}>{tj("Fechar a janela esconde o NANO no tabuleiro para que o atalho continue a funcionar. Para o encerrar mesmo, usa {0} no menu do tabuleiro.", { 0: <strong>{t("Sair do NANO")}</strong> })}</p>
     </Panel>
   );
 }
@@ -226,7 +226,7 @@ function WakePhraseTester({ phrase }: { phrase: string }) {
               }}
             >
               <Badge tone={entry.matched ? "accent" : "neutral"}>
-                {entry.matched ? "MATCH" : t("NO MATCH")}
+                {entry.matched ? t("Reconheci") : t("Não reconheci")}
               </Badge>
               <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                 <span className="dim">{entry.phrase} → </span>
@@ -1062,12 +1062,12 @@ export default function SettingsPage({
             <Panel title={t("Modo")}>
               <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>{t("A cloud é o cérebro normal do NANO: é rápida e não consome RAM local. O Ollama fica como alternativa local e de privacidade.")}</p>
               <SegmentedControl<"AUTO" | "CLOUD" | "LOCAL">
-                label={t("Modo de provedor")}
+                label={t("Modo de IA")}
                 value={(providers?.mode ?? "AUTO") as any}
                 onChange={onSetMode}
                 options={[
-                  { value: "AUTO", label: t("Automático"), hint: t("Provedor preferido, depois o outro, depois o Ollama") },
-                  { value: "CLOUD", label: t("Cloud"), hint: t("Apenas o provedor cloud escolhido") },
+                  { value: "AUTO", label: t("Automático"), hint: t("Serviço de IA preferido, depois o outro, depois o Ollama") },
+                  { value: "CLOUD", label: t("Cloud"), hint: t("Apenas o serviço de IA na nuvem escolhido") },
                   { value: "LOCAL", label: t("Local"), hint: t("Apenas Ollama; o texto das mensagens não sai do computador") },
                 ]}
               />
@@ -1079,7 +1079,7 @@ export default function SettingsPage({
                 <>
                   <div style={{ height: 14 }} />
                   <SegmentedControl<CloudProviderKey>
-                    label={t("Provedor preferido")}
+                    label={t("Serviço de IA preferido")}
                     value={preferred as CloudProviderKey}
                     onChange={onSetPreferredCloud}
                     options={cloudKeys.map((key) => ({
@@ -1277,7 +1277,7 @@ export default function SettingsPage({
 
             <WakePhraseTester phrase={voice.wakePhrase} />
 
-            {/* Honest microphone diagnostics: what Nano is really hearing. */}
+            {/* Honest microphone diagnostics: what NANO is really hearing. */}
             {voice.audio && (
               <Panel title={t("Diagnóstico do microfone")}>
                 {voice.explain && (
@@ -1344,7 +1344,7 @@ export default function SettingsPage({
               />
               <Toggle
                 label={t("Modo avançado")}
-                hint={t("Mostra os detalhes técnicos de cada resposta e as páginas de agentes e componentes.")}
+                hint={t("Mostra os detalhes técnicos de cada resposta e as páginas de tarefas, agentes e componentes.")}
                 checked={advancedMode}
                 onChange={onAdvancedMode}
               />
@@ -1395,7 +1395,7 @@ export default function SettingsPage({
           <div className="stack">
             <Panel title={t("Onde correm os teus dados")}>
               <p className="muted" style={{ fontSize: 13, lineHeight: 1.7 }}>{tj("A memória, o histórico de conversa, a transcrição de voz e a deteção da wake phrase acontecem {0}.", { 0: <strong>{t("sempre neste computador")}</strong> })}
-                <br /><br />{t("No modo Automático ou Cloud, o texto das tuas mensagens é enviado ao fornecedor na nuvem que escolheste (Groq, Google Gemini ou Mistral) para gerar a resposta. No modo Local, o texto das mensagens não sai do computador.")}</p>
+                <br /><br />{t("No modo Automático ou Cloud, o texto das tuas mensagens é enviado ao serviço de IA na nuvem que escolheste (Groq, Google Gemini ou Mistral) para gerar a resposta. No modo Local, o texto das mensagens não sai do computador.")}</p>
             </Panel>
 
             {/* Stated separately because the voice is a second service: the
@@ -1440,7 +1440,7 @@ export default function SettingsPage({
             <Panel title={t("Ver o ecrã com IA")} action={<Badge tone="info">{t("opcional")}</Badge>}>
               <Toggle
                 label={t("Permitir que o NANO veja o ecrã com um modelo de visão")}
-                hint={t("Quando pedes (\u201co que estou a ver?\u201d, \u201cajuda-me com este erro\u201d), o NANO tira uma imagem da janela, monitor ou região e pede a um modelo de visão que a descreva. Pede sempre confirmação, nunca olha para gestores de palavras-passe e não guarda a imagem. No modo AUTO ou CLOUD a imagem vai ao fornecedor na nuvem; no modo LOCAL só usa um modelo de visão do Ollama e nada sai do PC.")}
+                hint={t("Quando pedes (\u201co que estou a ver?\u201d, \u201cajuda-me com este erro\u201d), o NANO tira uma imagem da janela, monitor ou região e pede a um modelo de visão que a descreva. Pede sempre confirmação, nunca olha para gestores de palavras-passe e não guarda a imagem. No modo AUTO ou CLOUD a imagem vai ao serviço de IA na nuvem; no modo LOCAL só usa um modelo de visão do Ollama e nada sai do PC.")}
                 checked={Boolean(settings.screenVision?.enabled)}
                 onChange={(value) => onUpdate("screen_vision_enabled", value)}
               />

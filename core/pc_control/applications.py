@@ -505,7 +505,7 @@ def launch(entry: AppEntry) -> dict:
         # catalogue never sees them. What the shortcut RUNS is what counts.
         raise PCControlError(
             "interpreter_refused",
-            f"'{entry.name}' é uma linha de comandos. O Nano não abre linhas de comandos.")
+            f"'{entry.name}' é uma linha de comandos. O NANO não abre linhas de comandos.")
 
     before = running_process_names()
     try:

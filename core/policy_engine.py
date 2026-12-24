@@ -312,7 +312,7 @@ class PolicyEngine:
         for capability in UNSUPPORTED_CAPABILITY_IDS:
             self.block_capability(
                 capability,
-                reason=reasons.get(capability, "Capability is not implemented in Nano."),
+                reason=reasons.get(capability, "Capability is not implemented in NANO."),
             )
 
     @property
@@ -426,7 +426,7 @@ class PolicyEngine:
             "pc.display.control": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Brightness is bounded, reversible, and verified against the monitor."),
             "pc.input.key": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "A single navigation key in a named window; destructive keys resolve elsewhere."),
             "pc.input.hotkey": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "An allow-listed chord sent to a named window."),
-            "pc.web.open": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Handing an http(s) address to the user's own browser; Nano does not read the page."),
+            "pc.web.open": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Handing an http(s) address to the user's own browser; NANO does not read the page."),
             "pc.web.search": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Opening a search in the user's own browser."),
             "pc.settings.open": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Opening an allow-listed page of Windows Settings changes nothing."),
 
@@ -548,7 +548,7 @@ class PolicyEngine:
                 normalized, AuthorityDecision.BLOCKED, RiskLevel.CRITICAL, policy_scope,
                 resolved_target,
                 "That location is protected: Windows internals, Program Files, "
-                "credential stores, browser profiles and Nano's own directories "
+                "credential stores, browser profiles and NANO's own directories "
                 "are never written to or removed.", True, True,
             ), agent=agent, task_id=task_id)
 

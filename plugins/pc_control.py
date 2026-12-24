@@ -495,11 +495,11 @@ def pc_window_batch_close(arguments: dict[str, Any]) -> dict:
         if not closed:
             return fail("refused",
                         "Nenhuma das janelas fechou. Podem estar a perguntar se "
-                        "queres guardar o trabalho — o Nano não força o fecho.",
+                        "queres guardar o trabalho — o NANO não força o fecho.",
                         refused=refused, **windows.summarise(group))
         message = f"{len(closed)} de {len(group)} janela(s) fechada(s)."
         if refused:
-            message += (f" {len(refused)} continuam abertas; o Nano não força o fecho.")
+            message += (f" {len(refused)} continuam abertas; o NANO não força o fecho.")
         return ok("batch_closed", message, closed=closed, refused=refused,
                   **windows.summarise(group))
 
@@ -1090,7 +1090,7 @@ def pc_screen_read_text(arguments: dict[str, Any]) -> dict:
         if window is not None and ocr.is_blocked_process(window.get("process")):
             raise PCControlError(
                 "blocked",
-                f"O Nano não lê o texto de '{window.get('process')}': é uma aplicação de "
+                f"O NANO não lê o texto de '{window.get('process')}': é uma aplicação de "
                 "palavras-passe ou de autenticação.")
 
         shot = screen.grab("window" if window is not None else mode, window=window,
@@ -1102,7 +1102,7 @@ def pc_screen_read_text(arguments: dict[str, Any]) -> dict:
                 shot["rows"] = []
                 raise PCControlError(
                     "blocked",
-                    f"Há uma janela de '{sensitive.get('process')}' nessa área. O Nano não lê "
+                    f"Há uma janela de '{sensitive.get('process')}' nessa área. O NANO não lê "
                     "o texto de aplicações de palavras-passe ou de autenticação.")
 
         result = ocr.read_text(shot)
@@ -1220,7 +1220,7 @@ def pc_screen_describe(arguments: dict[str, Any]) -> dict:
         if window is not None and ocr.is_blocked_process(window.get("process")):
             raise PCControlError(
                 "blocked",
-                f"O Nano não olha para '{window.get('process')}': é uma aplicação de "
+                f"O NANO não olha para '{window.get('process')}': é uma aplicação de "
                 "palavras-passe ou de autenticação.")
 
         shot = screen.grab("window" if window is not None else mode, window=window,
@@ -1232,7 +1232,7 @@ def pc_screen_describe(arguments: dict[str, Any]) -> dict:
                 shot["rows"] = []
                 raise PCControlError(
                     "blocked",
-                    f"Há uma janela de '{sensitive.get('process')}' nessa área. O Nano não "
+                    f"Há uma janela de '{sensitive.get('process')}' nessa área. O NANO não "
                     "olha para aplicações de palavras-passe ou de autenticação.")
         import base64
         png = screen.encode_png(int(shot["width"]), int(shot["height"]), shot["rows"])
@@ -1361,12 +1361,12 @@ def get_tools() -> list[dict]:
               ["topmost"]),
         _tool("pc_window_batch_state",
               "Minimiza ou restaura todas as janelas de uma aplicação. A aplicação "
-              "é identificada pelo nome do processo ou pelo título exacto.",
+              "é identificada pelo nome do processo ou pelo título exato.",
               {"app": {"type": "string", "description": "Nome do processo, ex. 'discord'."},
                "state": {"type": "string", "enum": ["minimize", "restore"]}},
               ["app", "state"]),
         _tool("pc_window_batch_close",
-              "Pede o fecho de TODAS as janelas de uma aplicação. Acção sensível: "
+              "Pede o fecho de TODAS as janelas de uma aplicação. Ação sensível: "
               "pede sempre confirmação e mostra quantas janelas serão afectadas.",
               {"app": {"type": "string", "description": "Nome do processo, ex. 'notepad'."}},
               ["app"]),
@@ -1383,7 +1383,7 @@ def get_tools() -> list[dict]:
         _tool("pc_volume_unmute", "Volta a ligar o som do sistema.", {}),
         _tool("pc_media_control",
               "Envia um comando de reprodução ao Windows (play/pausa, faixa "
-              "seguinte, anterior, parar). O Nano não consegue confirmar se "
+              "seguinte, anterior, parar). O NANO não consegue confirmar se "
               "alguma aplicação respondeu.",
               {"action": {"type": "string", "enum": sorted(keyboard.MEDIA_KEYS)}},
               ["action"]),
@@ -1407,7 +1407,7 @@ def get_tools() -> list[dict]:
 
         # ------------------------------------------------------ clipboard
         _tool("pc_clipboard_read",
-              "Lê o texto que está na área de transferência. Acção sensível para a "
+              "Lê o texto que está na área de transferência. Ação sensível para a "
               "privacidade: pede sempre confirmação.",
               {}),
         _tool("pc_clipboard_write",
@@ -1420,8 +1420,8 @@ def get_tools() -> list[dict]:
         # ---------------------------------------------------------- input
         _tool("pc_input_type_text",
               "Escreve texto numa janela indicada. É obrigatório identificar a "
-              "janela (window_id de pc_window_list, ou título/processo exacto). "
-              "O Nano nunca escreve numa consola nem em janelas do próprio Nano.",
+              "janela (window_id de pc_window_list, ou título/processo exato). "
+              "O NANO nunca escreve numa consola nem em janelas do próprio NANO.",
               {**_WINDOW_TARGET_SCHEMA,
                "text": {"type": "string", "maxLength": keyboard.MAX_TEXT_CHARS}},
               ["text"]),
@@ -1439,7 +1439,7 @@ def get_tools() -> list[dict]:
               ["hotkey"]),
         _tool("pc_pointer_scroll",
               "Faz scroll dentro de uma janela indicada. Não existe clique por "
-              "coordenadas no Nano.",
+              "coordenadas no NANO.",
               {**_WINDOW_TARGET_SCHEMA,
                "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
                "clicks": {"type": "integer", "minimum": 1,
@@ -1538,13 +1538,13 @@ def get_tools() -> list[dict]:
         _tool("pc_power_sleep",
               "Suspende o computador. Pede sempre confirmação.", {}),
         _tool("pc_power_restart",
-              "Reinicia o computador. Acção crítica: pede sempre confirmação "
+              "Reinicia o computador. Ação crítica: pede sempre confirmação "
               "explícita e nunca força o fecho de aplicações.", {}),
         _tool("pc_power_shutdown",
-              "Desliga o computador. Acção crítica: pede sempre confirmação "
+              "Desliga o computador. Ação crítica: pede sempre confirmação "
               "explícita e nunca força o fecho de aplicações.", {}),
         _tool("pc_session_logoff",
-              "Termina a sessão do Windows. Acção crítica: pede sempre "
+              "Termina a sessão do Windows. Ação crítica: pede sempre "
               "confirmação explícita.", {}),
 
         # --------------------------------------------------------- screen

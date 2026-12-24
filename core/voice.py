@@ -1587,7 +1587,7 @@ class VoiceRuntime:
 
     async def _direct_chat(self, text: str) -> str:
         if self.brain is None:
-            return "O Nano não está disponível no momento."
+            return "O NANO não está disponível no momento."
         chunks: list[str] = []
         try:
             # A spoken turn: the Brain asks the model for a short spoken reply.
@@ -1802,7 +1802,7 @@ class VoiceRuntime:
             "error": "voice_turn_in_progress",
             "active_source": status.get("source"),
             "phase": status.get("phase"),
-            "detail": "O Nano já está a ouvir. Espera que este turno termine.",
+            "detail": "O NANO já está a ouvir. Espera que este turno termine.",
         }
 
     def _take_microphone(self) -> bool:
@@ -1964,7 +1964,7 @@ class VoiceRuntime:
                     logger.warning("Activação sem som de confirmação audível.")
 
             self._activation(transcript)
-            self._phase("WAKE_DETECTED", "Nano acordou")
+            self._phase("WAKE_DETECTED", "NANO acordou")
 
             # 2. Take sole ownership of the microphone.
             if source != "wake_phrase":

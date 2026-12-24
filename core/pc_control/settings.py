@@ -49,7 +49,7 @@ def resolve_section(name) -> tuple[str, str, str]:
     if key not in SECTIONS:
         raise PCControlError(
             "invalid_input",
-            f"'{name}' não é uma secção das Definições que o Nano abra.",
+            f"'{name}' não é uma secção das Definições que o NANO abra.",
             allowed=sorted(SECTIONS))
     uri, label = SECTIONS[key]
     return key, uri, label

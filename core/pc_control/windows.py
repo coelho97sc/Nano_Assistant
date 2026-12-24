@@ -270,7 +270,7 @@ def close(hwnd: int) -> dict:
         "closed": False,
         "title": title,
         "detail": ("A aplicação não fechou. Pode estar a perguntar se queres guardar "
-                   "o trabalho — o Nano não força o fecho."),
+                   "o trabalho — o NANO não força o fecho."),
     }
 
 
@@ -437,13 +437,13 @@ def resolve_input_target(*, window_id: int | None = None,
     if is_terminal_window(target):
         raise PCControlError(
             "blocked",
-            f"'{target['title']}' é uma consola. O Nano nunca escreve numa "
-            "linha de comandos — não existe execução de comandos no Nano.",
+            f"'{target['title']}' é uma consola. O NANO nunca escreve numa "
+            "linha de comandos — não existe execução de comandos no NANO.",
             window=target)
     if is_nano_window(target):
         raise PCControlError(
             "blocked",
-            "Essa é uma janela do próprio Nano; o Nano não escreve em si mesmo.",
+            "Essa é uma janela do próprio NANO; o NANO não escreve em si mesmo.",
             window=target)
     return target
 
@@ -475,7 +475,7 @@ def resolve_group(query: str, *, limit: int = MAX_BATCH_WINDOWS) -> list[dict]:
     if len(matched) > limit:
         raise PCControlError(
             "invalid_input",
-            f"São {len(matched)} janelas, mais do que as {limit} que o Nano trata "
+            f"São {len(matched)} janelas, mais do que as {limit} que o NANO trata "
             "de uma vez.",
             count=len(matched))
     return matched

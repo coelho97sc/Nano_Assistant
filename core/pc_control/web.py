@@ -84,13 +84,13 @@ def normalise_url(value) -> str:
     if scheme in DANGEROUS_SCHEMES or scheme not in ALLOWED_SCHEMES:
         raise PCControlError(
             "blocked",
-            f"O Nano só abre endereços http e https; '{scheme}:' não é permitido.",
+            f"O NANO só abre endereços http e https; '{scheme}:' não é permitido.",
             scheme=scheme)
     if not parsed.hostname:
         raise PCControlError("invalid_input", "Falta o endereço do site.")
     if parsed.username or parsed.password:
         raise PCControlError(
-            "blocked", "O Nano não abre endereços que contenham credenciais.")
+            "blocked", "O NANO não abre endereços que contenham credenciais.")
 
     return urlunparse(parsed)
 

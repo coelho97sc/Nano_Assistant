@@ -30,9 +30,11 @@ test('a chat turn goes thinking -> working -> done, with friendly tool names', (
   const working = island.fromChatActivity({ phase: 'working', tools: ['web_search'] }).view;
   assert.strictEqual(working.label, 'A pesquisar na web…');
   assert.strictEqual(working.size, 'wide');
-  const unknown = island.fromChatActivity({ phase: 'working', tools: ['pc_window_close'] }).view;
+  const pc = island.fromChatActivity({ phase: 'working', tools: ['pc_window_close'] }).view;
+  assert.strictEqual(pc.label, 'A fechar uma janela…', 'PC actions have words too');
+  const unknown = island.fromChatActivity({ phase: 'working', tools: ['meu_plugin_novo'] }).view;
   assert.strictEqual(unknown.label, 'A executar…');
-  assert.strictEqual(unknown.detail, 'pc window close', 'an unknown tool is shown readably, never as a code');
+  assert.strictEqual(unknown.detail, 'meu plugin novo', 'an unknown tool is shown readably, never as a code');
   assert.strictEqual(island.fromChatActivity({ phase: 'done' }).view.state, 'done');
   assert.strictEqual(island.fromChatActivity({ phase: 'nonsense' }), null);
 });
@@ -176,7 +178,7 @@ test('every fixed island and voice string has an English entry', () => {
   const sources = [
     ...Object.values(overlayState.ERROR_LABEL), overlayState.GENERIC_ERROR,
     ...Object.values(overlayState.PHASE_VIEW).filter(Boolean).map((v) => v.label),
-    'Pronto', 'Qual delas?', 'Sem comando', 'O Nano já está ocupado',
+    'Pronto', 'Qual delas?', 'Sem comando', 'O NANO já está ocupado',
     ...Object.values(island.TOOL_LABELS),
   ];
   const text = fs.readFileSync(path.join(__dirname, '..', 'lib', 'island.js'), 'utf8');

@@ -166,7 +166,7 @@ def local_path(text: str, *, invalid: str = "Esse caminho não é válido.") -> 
     for form in (raw, expanded, str(candidate)):
         if network_or_device_path(form):
             raise PCControlError("network_path_refused",
-                                 "O Nano só mexe em pastas deste PC, não em caminhos de rede.")
+                                 "O NANO só mexe em pastas deste PC, não em caminhos de rede.")
     try:
         return candidate.resolve()
     except (OSError, RuntimeError) as exc:
@@ -189,7 +189,7 @@ def resolve_folder(value: str) -> Path:
         raise PCControlError("not_a_directory", f"'{text}' não é uma pasta.")
     if _protected(resolved):
         raise PCControlError("protected_path",
-                             "Essa pasta está protegida e o Nano não a abre.")
+                             "Essa pasta está protegida e o NANO não a abre.")
     return resolved
 
 
@@ -315,7 +315,7 @@ def open_file(value: str) -> dict:
     if kind == "executable":
         raise PCControlError(
             "executable_refused",
-            f"'{path.name}' é um ficheiro executável ou script. O Nano não abre "
+            f"'{path.name}' é um ficheiro executável ou script. O NANO não abre "
             "esse tipo de ficheiro. Para abrir uma aplicação instalada, pede pelo nome.",
             extension=path.suffix.lower())
 

@@ -86,7 +86,7 @@ suite('overlay busy state');
 test('a refused second activation reports busy, honestly', () => {
   const view = overlay.busyView({ busy: true, active_source: 'hotkey' });
   assert.strictEqual(view.state, 'busy');
-  assert.strictEqual(view.label, 'O Nano já está ocupado');
+  assert.strictEqual(view.label, 'O NANO já está ocupado');
   assert.ok(view.hideAfterMs > 0, 'busy must not stick on screen');
 });
 

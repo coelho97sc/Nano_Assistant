@@ -75,3 +75,29 @@ def test_a_build_the_csp_would_block_is_always_rebuilt(tmp_path):
 
     index.write_text('<script>(globalThis["TURBOPACK"] || []).push({})</script>', encoding="utf-8")
     assert frontend_build.is_stale(frontend, index=index, stamp=stamp)
+
+
+def test_a_file_the_build_reads_from_outside_frontend_makes_it_stale(tmp_path):
+    """The chat takes the action names from electron/lib/tool-labels.json: an
+    update that only changes that file has to rebuild the interface too."""
+    import os
+
+    from core import frontend_build
+
+    frontend = tmp_path / "frontend"
+    out = frontend / "out"
+    out.mkdir(parents=True)
+    (frontend / "package.json").write_text("{}", encoding="utf-8")
+    labels = tmp_path / "electron" / "lib" / "tool-labels.json"
+    labels.parent.mkdir(parents=True)
+    labels.write_text("{}", encoding="utf-8")
+    index = out / "index.html"
+    index.write_text('<script src="/a.js"></script>', encoding="utf-8")
+    stamp = out / ".nano-build-stamp.json"
+
+    frontend_build.write_stamp(stamp, frontend)
+    assert not frontend_build.is_stale(frontend, index=index, stamp=stamp)
+
+    later = labels.stat().st_mtime + 60
+    os.utime(labels, (later, later))
+    assert frontend_build.is_stale(frontend, index=index, stamp=stamp)

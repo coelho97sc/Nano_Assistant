@@ -487,7 +487,7 @@ def _explain(settings: dict[str, Any], problems: dict[str, str]) -> tuple[str, s
     if kind == "refused":
         return "vision_refused", tr("A imagem não foi lida: {names} recusou o pedido ou não deu uma "
                                     "resposta útil. Experimenta outra imagem, em PNG ou JPEG; se "
-                                    "continuar, verifica a tua conta ou o modelo nesse fornecedor.",
+                                    "continuar, verifica a tua conta ou o modelo nesse serviço de IA.",
                                     names=names)
     return "no_vision_model", _no_model_message(settings, names)
 
@@ -502,7 +502,7 @@ def _no_model_message(settings: dict[str, Any], names: str = "") -> str:
         if names:
             return tr("Não foi encontrado nenhum modelo de visão disponível em {names}: foram "
                       "desligados ou a tua conta não os tem. Verifica a chave ou escolhe outro "
-                      "fornecedor em Definições → IA, ou usa o modo AUTO com "
+                      "serviço de IA em Definições → IA, ou usa o modo AUTO com "
                       "um modelo de visão no Ollama (por exemplo 'ollama pull llama3.2-vision').",
                       names=names)
         return tr("O modo CLOUD só usa {name}, que não tem chave de API. Adiciona-a em Definições "
@@ -511,7 +511,7 @@ def _no_model_message(settings: dict[str, Any], names: str = "") -> str:
     if names:
         return tr("Não foi encontrado nenhum modelo de visão disponível em {names}: foram "
                   "desligados ou a tua conta não os tem. Verifica a chave ou adiciona outro "
-                  "fornecedor em Definições → IA, ou instala um modelo de "
+                  "serviço de IA em Definições → IA, ou instala um modelo de "
                   "visão no Ollama (por exemplo 'ollama pull llama3.2-vision').", names=names)
     return tr("Não há nenhum modelo de visão disponível. Adiciona uma chave Groq, Mistral ou "
               "Google em Definições, ou instala um modelo de visão no Ollama "

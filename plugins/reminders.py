@@ -564,7 +564,7 @@ def get_tools() -> list[dict]:
         {"type": "function", "function": {
             "name": "set_reminder",
             "description": (
-                "Cria um lembrete/alarme, único ou recorrente. O Nano notifica quando "
+                "Cria um lembrete/alarme, único ou recorrente. O NANO notifica quando "
                 "chegar a hora, mesmo com a janela fechada."
             ),
             "parameters": {"type": "object", "required": ["text", "when"], "properties": {

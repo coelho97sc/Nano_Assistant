@@ -51,7 +51,7 @@ class NanoBackend extends EventEmitter {
    * control ping -- i.e. it is genuinely alive, not merely spawned.
    */
   start({ command, args, options }) {
-    if (this._child) throw new Error('O motor do Nano já está a correr.');
+    if (this._child) throw new Error('O motor do NANO já está a correr.');
     this._exited = false;
     this._stopping = false;
     this.lastExitCode = null;
@@ -83,7 +83,7 @@ class NanoBackend extends EventEmitter {
     child.on('exit', (code, signal) => {
       this._exited = true;
       this.lastExitCode = code;
-      this._rejectAll(new Error(`O motor do Nano terminou (${code})`));
+      this._rejectAll(new Error(`O motor do NANO terminou (${code})`));
       this.emit('exit', { code, signal, expected: this._stopping });
     });
 
@@ -123,13 +123,13 @@ class NanoBackend extends EventEmitter {
   request(op, args = {}, { timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
     return new Promise((resolve, reject) => {
       if (!this.running || !this._child.stdin || this._child.stdin.destroyed) {
-        reject(new Error('O motor do Nano não está disponível.'));
+        reject(new Error('O motor do NANO não está disponível.'));
         return;
       }
       const id = String(this._nextId++);
       const timer = setTimeout(() => {
         this._pending.delete(id);
-        reject(new Error(`Sem resposta do motor do Nano (${op}).`));
+        reject(new Error(`Sem resposta do motor do NANO (${op}).`));
       }, timeoutMs);
       this._pending.set(id, { resolve, reject, timer });
       try {
@@ -154,7 +154,7 @@ class NanoBackend extends EventEmitter {
     let lastError = null;
     while (Date.now() < deadline) {
       if (this._exited) {
-        throw new Error(`O motor do Nano terminou durante o arranque (código ${this.lastExitCode}).`);
+        throw new Error(`O motor do NANO terminou durante o arranque (código ${this.lastExitCode}).`);
       }
       try {
         const reply = await this.request('ping', {}, { timeoutMs: Math.min(3000, intervalMs * 6) });
@@ -164,7 +164,7 @@ class NanoBackend extends EventEmitter {
       }
       await new Promise((r) => setTimeout(r, intervalMs));
     }
-    throw new Error(`O motor do Nano não ficou pronto a tempo.${lastError ? ` (${lastError.message})` : ''}`);
+    throw new Error(`O motor do NANO não ficou pronto a tempo.${lastError ? ` (${lastError.message})` : ''}`);
   }
 
   /**
@@ -199,7 +199,7 @@ class NanoBackend extends EventEmitter {
     }
 
     this._child = null;
-    this._rejectAll(new Error('O motor do Nano foi encerrado.'));
+    this._rejectAll(new Error('O motor do NANO foi encerrado.'));
   }
 }
 

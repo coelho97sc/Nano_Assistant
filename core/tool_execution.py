@@ -600,7 +600,7 @@ class ToolExecutor:
 
         if self.permission_manager.is_emergency_stopped():
             self.permission_manager.log_decision(capability, "deny", risk=tool.get("risk"), task_id=task_id, reason="Emergency stop engaged; execution blocked.", event_name="PermissionDenied")
-            return {"ok": False, "result": self._tool_result(False, "permission_denied", error="Emergency stop active: execution blocked by the Nano Policy Engine.", metadata={"tool": name, "task_id": task_id})}
+            return {"ok": False, "result": self._tool_result(False, "permission_denied", error="Emergency stop active: execution blocked by the NANO Policy Engine.", metadata={"tool": name, "task_id": task_id})}
 
         try:
             prepared, context = self._validate_arguments(name, tool, args)

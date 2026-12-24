@@ -358,9 +358,15 @@ app.whenReady().then(async () => {
        to keep narrating itself, in the one indicator that remains. */
     status('m1', '⚙️ pc_volume_get...');
     await sleep(350);
+    const toolTitle = () => qa('.msg--assistant').slice(-1)[0]?.querySelector('.tool-card__title')?.textContent?.trim() || '';
     ok('tool activity still narrates itself, and still in ONE indicator',
-       countThinking() === 1 && /pc_volume_get/i.test(q('.thinking')?.textContent || ''),
-       'indicators=' + countThinking() + ' :: ' + (q('.thinking')?.textContent || ''));
+       countThinking() === 1 && toolTitle() === 'A ver o volume…',
+       'indicators=' + countThinking() + ' :: card=' + toolTitle());
+    ok('a PC action is named in words, never by its internal id',
+       !/pc_volume_get/.test(q('.conversation')?.textContent || ''),
+       (q('.conversation')?.textContent || '').slice(-160));
+    ok('the line under the answer does not repeat what the card says',
+       !/volume/i.test(q('.thinking')?.textContent || ''), q('.thinking')?.textContent || '');
 
     /* A LAYOUT JUMP IS CONTENT MOVING, not the list growing downward as an
        answer arrives. So the measurement is the TOP of the pending bubble:
@@ -396,6 +402,8 @@ app.whenReady().then(async () => {
     await sleep(500);
     ok('a finished turn shows no thinking indicator', countThinking() === 0,
        'indicators=' + countThinking());
+    const doneTitle = qa('.msg--assistant').slice(-1)[0]?.querySelector('.tool-card__title')?.textContent?.trim();
+    ok('a finished PC action keeps its plain name', doneTitle === 'Ver o volume', String(doneTitle));
     ok('once answered, Nubi is calm again',
        !!qa('.msg--assistant').slice(-1)[0]?.querySelector('.msg__avatar.nubi--calm'),
        qa('.msg--assistant').slice(-1)[0]?.querySelector('.msg__head')?.innerHTML.slice(0, 160) || 'no bubble');
@@ -508,6 +516,9 @@ app.whenReady().then(async () => {
         const spinningBefore = countThinking();
         fail('m3', { code: 'provider_unavailable', detail: 'sem ligação' });
         await sleep(500);
+        ok('an error written in the conversation is not repeated in a toast',
+           qa('.toast').every((el) => !/Erro ao responder/.test(el.textContent)),
+           qa('.toast').map((el) => el.textContent.trim()).join(' | '));
         ok('a pending turn shows an indicator before it fails',
            spinningBefore === 1, 'indicators=' + spinningBefore);
         ok('an error clears the thinking indicator',
@@ -543,6 +554,9 @@ app.whenReady().then(async () => {
         limited('m4', { provider: 'groq', message: 'Limite temporário atingido.',
                         wait_seconds: 30 });
         await sleep(300);
+        ok('a rate limit announced by its banner is not repeated in a toast',
+           qa('.toast').every((el) => !/Limite temporário/.test(el.textContent)),
+           qa('.toast').map((el) => el.textContent.trim()).join(' | '));
         end('m4', { msg_id: 'm4', text: 'Não consegui responder agora.', ok: true,
                     status: [], meta: FALLBACK_META,
                     rate_limit: { provider: 'groq', wait_seconds: 30 } });
@@ -563,6 +577,43 @@ app.whenReady().then(async () => {
            !!limitNotice && /limite/i.test(limitText) && /Groq/.test(limitText)
              && shownWait >= 25 && shownWait <= 30,
            (limitText || 'no .rate-limit notice').slice(0, 160));
+      }
+
+      /* The other half: with the conversation out of sight, the toast is the
+         only thing that can say the answer failed. */
+      if (fail) {
+        start('m5', 'pergunta que falha com outra página aberta');
+        await sleep(350);
+        const agenda = qa('.rail-nav__item').find((el) => /Agenda/.test(el.textContent));
+        agenda?.click();
+        await sleep(600);
+        fail('m5', { code: 'provider_unavailable', detail: 'sem ligação' });
+        await sleep(350);
+        ok('an error in a conversation that is out of sight still raises a toast',
+           qa('.toast').some((el) => /Erro ao responder/.test(el.textContent)),
+           qa('.toast').map((el) => el.textContent.trim()).join(' | ') || 'no toast');
+        end('m5', { msg_id: 'm5', text: 'x', ok: false, status: [] });
+        qa('.rail-nav__item').find((el) => /Chat/.test(el.textContent))?.click();
+        await sleep(600);
+
+        /* The voice mode covers the chat. A half-written answer that fails
+           there shows no reason, so the toast still has to. */
+        start('m6', 'pergunta que falha com o modo de voz aberto');
+        chunk('m6', 'Começo da resposta… ');
+        await sleep(350);
+        window.dispatchEvent(new KeyboardEvent('keydown',
+          { key: 'M', ctrlKey: true, shiftKey: true, bubbles: true }));
+        await sleep(600);
+        ok('the voice mode opens over a running answer', !!q('.voice-mode'), '');
+        const earlier = new Set(qa('.toast'));
+        fail('m6', { code: 'provider_unavailable', detail: 'sem ligação' });
+        await sleep(350);
+        ok('a half-written answer that fails under the voice mode still raises a toast',
+           qa('.toast').some((el) => !earlier.has(el) && /Erro ao responder/.test(el.textContent)),
+           qa('.toast').map((el) => el.textContent.trim()).join(' | ') || 'no toast');
+        end('m6', { msg_id: 'm6', text: 'x', ok: false, status: [] });
+        q('.voice-mode__close')?.click();
+        await sleep(600);
       }
     } else {
       ok('another conversation is available to switch to', false,
@@ -644,7 +695,7 @@ app.whenReady().then(async () => {
       if (dd && dd.tagName === 'DD') rows[dt.textContent.trim()] = dd.textContent.trim();
     }
     ok('the panel names the provider that ANSWERED this message',
-       /Groq/.test(rows['Provedor'] || '') && /gpt-oss-20b/.test(rows['Modelo'] || ''),
+       /Groq/.test(rows['Serviço de IA'] || '') && /gpt-oss-20b/.test(rows['Modelo'] || ''),
        JSON.stringify(rows));
     ok('the panel reports the mode and tier of that turn',
        /AUTO/.test(rows['Modo'] || '') && /FAST/.test(rows['Modo'] || ''),

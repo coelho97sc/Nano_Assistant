@@ -62,6 +62,7 @@ import { useIsDesktop } from "../lib/desktop";
 import { APP_VERSION } from "../lib/version";
 import { locale, normaliseLocale, reloadInLocale, t } from "../lib/i18n";
 import { toPayload, type PendingFile } from "../lib/attachments";
+import { nameToolsIn, toolName, toolRunning } from "../lib/toolNames";
 
 
 export interface ConfirmRequest {
@@ -88,22 +89,13 @@ const userMessageId = (requestId: string) => `user:${requestId}`;
  * "A pensar…" (the per-message technical details still say exactly which
  * provider answered and why); anything else keeps its own short text.
  */
-/** Tools whose raw name says little: a sentence for the status line and card. */
-const TOOL_SUMMARY: Record<string, () => string> = {
-  deep_research: () => t("A investigar a fundo: várias pesquisas e sítios…"),
-};
-
-function toolStatus(name: string): string {
-  return TOOL_SUMMARY[name]?.() ?? t("A usar {0}…", { 0: name });
-}
-
 function friendlyStatus(raw: string): string {
   const text = String(raw ?? "").replace(/^_thinking_:?\s*/, "").trim();
   // 🧠 local fallback, 🔄 switching provider: routing, not activity.
   if (/^[🧠🔄]/u.test(text) || /^\\?🔄/u.test(text)) return "";
   const clean = text.replace(/^[⚙️]+\s*/u, "").trim();
   // A long sentence is an explanation, not a status. The details panel has it.
-  return clean.length > 80 ? "" : clean;
+  return clean.length > 80 ? "" : nameToolsIn(clean);
 }
 
 /**
@@ -130,7 +122,7 @@ function useNarrow(query = "(max-width: 1024px)"): boolean {
 type ThemePref = "system" | "dark" | "light";
 
 /** Pages for developers, hidden until Modo avançado is on. */
-const ADVANCED_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["agents", "integrations"]);
+const ADVANCED_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["agents", "integrations", "tasks"]);
 
 /** A media query's live answer, with a fallback until it is known. */
 function useMediaQuery(query: string, fallback: boolean): boolean {
@@ -185,8 +177,9 @@ export default function Home() {
   /** Text files waiting in the composer for the next message. */
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   // Appearance and personalisation live in the backend's settings (the
-  // frontend uses no browser storage). "system" follows the OS theme.
-  const [themePref, setThemePref] = useState<ThemePref>("system");
+  // frontend uses no browser storage). Dark until the person picks another;
+  // "system" follows the OS theme.
+  const [themePref, setThemePref] = useState<ThemePref>("dark");
   const systemDark = useMediaQuery("(prefers-color-scheme: dark)", true);
   const theme: "dark" | "light" = themePref === "system" ? (systemDark ? "dark" : "light") : themePref;
   const [reduceMotion, setReduceMotionState] = useState(false);
@@ -329,6 +322,15 @@ export default function Home() {
 
   useEffect(() => { document.documentElement.lang = locale(); }, []);
 
+  /* An error already written in the conversation is not said again by a toast.
+     The toast is for when that answer is out of sight: another page, or a
+     thread opened while it was still on its way. Read from callbacks that are
+     registered once, hence the ref. */
+  const screen = useRef({ chat: true, voice: "", ids: new Set<string>() });
+  const answerOnScreen = useCallback(
+    (msgId: string) => (screen.current.chat && screen.current.ids.has(msgId))
+      || screen.current.voice === msgId, []);
+
   /** Opened by the app itself on a first run (not reopened from Sobre). */
   const firstRunAuto = useRef(false);
   const finishFirstRun = useCallback(async () => {
@@ -344,7 +346,7 @@ export default function Home() {
     call<{ theme: ThemePref; reduceMotion: boolean; displayName: string; advancedMode: boolean }>("get_preferences")
       .then((prefs) => {
         if (!prefs) return;
-        setThemePref(prefs.theme ?? "system");
+        setThemePref(prefs.theme ?? "dark");
         setReduceMotionState(prefs.reduceMotion === true);
         setDisplayNameState(prefs.displayName ?? "");
         setAdvancedModeState(prefs.advancedMode === true);
@@ -511,7 +513,9 @@ export default function Home() {
       const match = /⚙️\s*(.+?)\.\.\./.exec(text);
       if (match) {
         const names = match[1].split(",").map((name) => name.trim()).filter(Boolean);
-        setStatus(names.length === 1 ? toolStatus(names[0]) : t("A usar {0} ferramentas…", { 0: names.length }));
+        // The step's card says what is happening. Repeating it on the line
+        // under the answer said the same action twice.
+        setStatus("");
         setMessages((prev) => {
           const next = [...prev];
           for (let i = next.length - 1; i >= 0; i -= 1) {
@@ -520,7 +524,7 @@ export default function Home() {
               const merged: ToolEvent[] = [...existing];
               for (const name of names) {
                 if (!merged.some((tool) => tool.name === name)) {
-                  merged.push({ name, state: "running", summary: TOOL_SUMMARY[name]?.() ?? t("A executar {0}…", { 0: name }) });
+                  merged.push({ name, state: "running", summary: toolRunning(name) });
                 }
               }
               next[i] = { ...next[i], tools: merged };
@@ -563,7 +567,7 @@ export default function Home() {
         // was cut; the question's bubble shows it like a cut text file.
         if (m.id === userId && Array.isArray(final?.attachments)) return { ...m, attachments: final.attachments };
         if (m.id !== msgId) return m;
-        const tools = (m.tools ?? []).map((tool) => tool.state === "running" ? { ...tool, state: "ok" as const, summary: t("{0} concluída", { 0: tool.name }) } : tool);
+        const tools = (m.tools ?? []).map((tool) => tool.state === "running" ? { ...tool, state: "ok" as const, summary: toolName(tool.name) } : tool);
         return {
           ...m,
           content: text ?? m.content,
@@ -591,7 +595,7 @@ export default function Home() {
         ? { ...m, streaming: false, error: true,
             content: m.content || t("**Não foi possível responder.** {0}", { 0: error?.detail ?? error?.code ?? "" }) }
         : m));
-      notify(t("Erro ao responder"), "error");
+      if (!answerOnScreen(msgId)) notify(t("Erro ao responder"), "error");
     }, "on_stream_error");
 
     // Rate limiting is a state with a known wait, not a generic error.
@@ -609,7 +613,8 @@ export default function Home() {
       });
       setStatus("");
       setThinking(false);
-      notify(info?.message ?? t("Limite temporário atingido."), "default");
+      // The banner above the composer already says it, with the countdown.
+      if (!screen.current.chat) notify(info?.message ?? t("Limite temporário atingido."), "default");
     }, "on_rate_limited");
 
     // Which phase of a voice turn we are in, so the UI can narrate it.
@@ -765,10 +770,10 @@ export default function Home() {
       const answer = transportDown
         ? t("**Sem resposta do motor do NANO.** A ligação ao backend caiu ou expirou. Confirma que a janela do NANO continua aberta e recarrega a página.")
         : t("**O pedido não foi aceite.** {0}.", { 0: ack?.error ?? t("motivo desconhecido") });
-      notify(transportDown ? t("Motor offline") : t("Pedido recusado"), "error");
+      if (!answerOnScreen(msgId)) notify(transportDown ? t("Motor offline") : t("Pedido recusado"), "error");
       setMessages((prev) => prev.map((m) => m.id === msgId
         ? { ...m, content: answer, streaming: false, error: true,
-            tools: (m.tools ?? []).map((tool) => tool.state === "running" ? { ...tool, state: "ok" as const } : tool) }
+            tools: (m.tools ?? []).map((tool) => tool.state === "running" ? { ...tool, state: "ok" as const, summary: toolName(tool.name) } : tool) }
         : m.id === userMessageId(msgId) ? { ...m, unsent: true } : m));
     });
   }, [input, pendingFiles, thinking, ready, notify]);
@@ -837,7 +842,7 @@ export default function Home() {
       if (ack?.accepted) return;
       setThinking(false);
       setStatus("");
-      notify(t("Não foi possível tentar de novo"), "error");
+      if (!answerOnScreen(msgId)) notify(t("Não foi possível tentar de novo"), "error");
       setMessages((prev) => prev.map((m) => m.id === msgId
         ? { ...m, streaming: false, error: true,
             content: ack == null
@@ -1221,8 +1226,8 @@ export default function Home() {
     setBusy(true);
     call<any>("set_preferred_cloud_provider", provider).then((result) => {
       setBusy(false);
-      if (result?.ok) { notify(t("Provedor: {0}", { 0: providerLabel(provider) }), "success"); refreshProviders(); refreshSettings(); refreshReadiness(); }
-      else notify(result?.detail ?? t("Não foi possível mudar de provedor"), "error");
+      if (result?.ok) { notify(t("Serviço de IA: {0}", { 0: providerLabel(provider) }), "success"); refreshProviders(); refreshSettings(); refreshReadiness(); }
+      else notify(result?.detail ?? t("Não foi possível mudar de serviço de IA"), "error");
     });
   }, [notify, providerLabel, refreshProviders, refreshSettings, refreshReadiness]);
 
@@ -1401,9 +1406,10 @@ export default function Home() {
   }, [notify, refreshKnowledge, refreshGraph]);
 
   const navCounts = useMemo(() => ({
-    tasks: counts?.badge ?? 0,
+    // A count on a page that is not there would be a number nobody can open.
+    tasks: advancedMode ? counts?.badge ?? 0 : 0,
     permissions: pendingCount,
-  }), [counts, pendingCount]);
+  }), [advancedMode, counts, pendingCount]);
 
   /** The rate-limited provider as a person names it, from the live list. */
   const rateLimitProvider = rateLimit
@@ -1415,7 +1421,7 @@ export default function Home() {
     if (rateLimit) return t("{0}: espera ~{1}s", { 0: rateLimitProvider, 1: rateLimit.waitSeconds });
     if (readiness?.emergencyStop) return t("Execução bloqueada");
     if (pendingCount > 0) return t("{0} por autorizar", { 0: pendingCount });
-    if (providers?.route?.usable === false) return t("Sem provedor de IA");
+    if (providers?.route?.usable === false) return t("Sem serviço de IA");
     // The wake detector reports MIC_SILENT when chunks arrive with no energy.
     // Saying "operacional" then would be untrue.
     if (readiness?.wakePhrase?.state === "MIC_SILENT") return t("Microfone sem áudio");
@@ -1427,7 +1433,7 @@ export default function Home() {
     if (gaveUp) return t("Motor offline");
     const route = providers?.route;
     if (!route) return t("A ligar…");
-    if (!route.usable) return t("Sem provedor");
+    if (!route.usable) return t("Sem serviço de IA");
     // The provider's own name, from the payload. This read "Groq", "Local" or
     // an em dash, so every Gemini turn was labelled "—" in the top bar -- and
     // a third provider would have been too.
@@ -1505,6 +1511,15 @@ export default function Home() {
   /* The home screen: nothing said yet and nothing pending. It names itself
      ("Como posso ajudar?"), so the top bar carries no title there. */
   const approvalInline = view === "chat" && !showFirstRun && !voiceModeOpen;
+  /* The voice mode covers the chat and shows only the last answer. It shows the
+     reason of a failure only when that answer had not started: a half-written
+     one stays as it was, so there the toast is still needed. */
+  const lastShown = messages[messages.length - 1];
+  screen.current = {
+    chat: approvalInline,
+    voice: voiceModeOpen && lastShown && !lastShown.content ? lastShown.id : "",
+    ids: new Set(messages.map((m) => m.id)),
+  };
   const hero = isChat && !showFirstRun && messages.length === 0 && !thinking && !confirmReq;
 
   /* Every thread is writable now, so there is exactly one set of messages on
@@ -1668,7 +1683,7 @@ export default function Home() {
                   )}
                   {!showFirstRun && providers?.route?.usable === false && (
                     <div className="chat-notice setup-notice" role="status">
-                      <span>{t("Configura um provedor cloud ou um modelo local para conversar.")}</span>
+                      <span>{t("Configura um serviço de IA na nuvem ou um modelo local para conversar.")}</span>
                       {/* Primary: with no provider this is the ONE action that
                           unblocks the app, and it was styled as a neutral
                           secondary button sitting beside the sentence explaining
@@ -1809,6 +1824,7 @@ export default function Home() {
                   )}
                   {view === "status" && (
                     <StatusPage readiness={readiness} providers={providers}
+                                advancedMode={advancedMode}
                                 commandCenter={commandCenter} loading={ccLoading}
                                 pcSnapshot={pcSnapshot} pcLoading={pcLoading}
                                 onRefreshPc={refreshPc}

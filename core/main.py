@@ -438,7 +438,7 @@ def _confirmation_card(action_name: str, args: dict) -> tuple[str, dict]:
                 _confirmation_meta(action_name, args))
     except Exception:
         logger.exception("Falha a descrever a confirmação para '%s'", action_name)
-        return (f"O Nano pede autorização para '{action_name}'.",
+        return (f"O NANO pede autorização para '{action_name}'.",
                 {"tool": action_name, "args": {}, "source": "permission_manager"})
 
 
@@ -1678,7 +1678,7 @@ def set_preferred_cloud_provider(provider: str) -> dict:
     chosen = providers.parse_preferred_cloud(provider)
     if str(provider or "").strip().lower() not in providers.CLOUD_PROVIDER_IDS:
         return {"ok": False, "error": "unknown_provider",
-                "detail": tr("'{p0}' não é um provedor cloud do Nano.", p0=provider)}
+                "detail": tr("'{p0}' não é um serviço de IA na nuvem do NANO.", p0=provider)}
 
     result = user_settings.set_value("preferred_cloud", chosen)
     if not result.get("ok"):
@@ -1715,7 +1715,7 @@ def _cloud_provider_id(provider: str) -> str:
 
 def _unknown_provider(provider: str) -> dict:
     return {"ok": False, "error": "unknown_provider",
-            "detail": tr("'{p0}' não é um provedor cloud do Nano.", p0=provider)}
+            "detail": tr("'{p0}' não é um serviço de IA na nuvem do NANO.", p0=provider)}
 
 
 def _store_cloud_model(provider_id: str, key: str, chosen: str) -> None:
@@ -2306,7 +2306,9 @@ def get_preferences() -> dict:
     stored = user_settings.all_settings()
     theme = stored.get("theme")
     return {
-        "theme": theme if theme in {"system", "dark", "light"} else "system",
+        # Dark unless the person picked otherwise. "system" is stored only when
+        # they chose it, so following Windows stays a choice.
+        "theme": theme if theme in {"system", "dark", "light"} else "dark",
         "reduceMotion": stored.get("reduce_motion") is True,
         "displayName": str(stored.get("display_name") or "").strip(),
         "advancedMode": stored.get("advanced_mode") is True,
@@ -3676,7 +3678,11 @@ def get_system_readiness() -> dict:
         "emergencyStop": permission_manager.is_emergency_stopped(),
         "autonomyMode": permission_manager.policy_engine.autonomy_mode.value,
         "browser": {"state": "EXPERIMENTAL"},
-        "vision": {"state": "NOT_AVAILABLE"},
+        # Vision exists (attached pictures, the phone camera, the screen). Only
+        # the screen is opt-in; who can see is asked when a picture is read,
+        # never from this 4-second poll.
+        "vision": {"state": "UNKNOWN",
+                   "screenEnabled": user_settings.get("screen_vision_enabled", False) is True},
     }
 
 
@@ -3958,7 +3964,10 @@ def _emit_stream_chunk(msg_id: str, chunk: str):
 
 def _emit_stream_end(msg_id: str, result: dict):
     _notify_ui("on_stream_end", msg_id, result)
-    _desktop_emit("chat_activity", {"phase": "done"})
+    # A turn that failed already said so on the island; "Pronto" must not
+    # replace that a moment later.
+    if result.get("ok") is not False:
+        _desktop_emit("chat_activity", {"phase": "done"})
 
 def _emit_stream_error(msg_id: str, code: str, detail: str = ""):
     """A model/provider failure, as distinct from the bridge being down."""
@@ -4145,7 +4154,7 @@ def start_voice_turn(source: str = "ui") -> dict:
                 "error": "voice_turn_in_progress",
                 "active_source": status.get("source"),
                 "phase": status.get("phase"),
-                "detail": tr("O Nano já está a ouvir.")}
+                "detail": tr("O NANO já está a ouvir.")}
     try:
         loop = _get_or_create_loop()
         future = asyncio.run_coroutine_threadsafe(voice_runtime.run_voice_turn(source), loop)
@@ -5073,7 +5082,7 @@ def main():
     # Refuse to become a second Nano: duplicate backends meant duplicate voice
     # engines fighting over the microphone and duplicate browser tabs.
     if not acquire_single_instance():
-        _report("Instance", "ALREADY RUNNING", "close the other Nano window first")
+        _report("Instance", "ALREADY RUNNING", "close the other NANO window first")
         logger.error("O Nano já está a correr. Fecha a instância existente antes de abrir outra.")
         print("NANO_ALREADY_RUNNING=1", flush=True)
         return
@@ -5214,7 +5223,7 @@ def main():
         logger.info("Electron mode: the window belongs to Electron; Nano does not open a browser.")
 
     print(flush=True)
-    print("  Nano is running. Close this window to stop it.", flush=True)
+    print("  NANO is running. Close this window to stop it.", flush=True)
     print(flush=True)
 
     # Tell the desktop shell the HTTP port for real, on the authenticated
