@@ -229,7 +229,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 #: Fixtures that spawn Electron and drive the shipped bundle in real Chromium.
 #: A test is a Chromium test if it asks for one of these -- which is a fact
 #: about the test, not a label someone has to remember to keep in sync.
-_CHROMIUM_FIXTURES = {"chat_report", "graph_report", "drive_report", "render_report"}
+_CHROMIUM_FIXTURES = {"chat_report", "graph_report", "drive_report", "render_report", "nubi_report"}
 
 
 def pytest_configure(config):

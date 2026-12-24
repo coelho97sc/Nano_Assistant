@@ -137,7 +137,7 @@ Antes, na pasta do NANO, instala as bibliotecas novas uma vez:
 `python -m pip install --require-hashes --no-build-isolation -r requirements\runtime.lock`
 - [ ] 36. (Mudou a 2026-11-22, ver itens 53 a 55.) Com **Ilha sempre no ecrã** ligado, aparece uma pílula preta pequena em cima, ao centro. Passa o rato por cima: cresce e mostra `Ctrl Shift Espaço`. Clicar abre o NANO.
 - [ ] 37. Com a janela do NANO à frente, a ilha esconde-se; minimiza o NANO e ela volta.
-- [ ] 38. `Ctrl+Shift+Espaço`: a ilha passa a "A ouvir…" com o tempo a contar e barras a mexer, depois "A processar…", "A falar…" e "Pronto".
+- [ ] 38. `Ctrl+Shift+Espaço`: a ilha passa a "A ouvir…" com o tempo a contar e barras a mexer, depois "A pensar…", "A falar…" e "Pronto".
 - [ ] 39. Escreve no telemóvel (ou no NANO e minimiza logo) "pesquisa na web o tempo em Lisboa": a ilha mostra "A pensar…" e depois "A pesquisar na web…".
 - [ ] 40. Pede algo que precise de autorização (ex.: "fecha a janela do Bloco de notas") com o NANO minimizado: a ilha fica amarela "O NANO precisa da tua aprovação". Clica nela: abre o NANO com o pedido. Decide lá (a ilha não tem botão de aceitar, de propósito).
 - [ ] 41. Cria um lembrete para daqui a 1 minuto e minimiza o NANO: quando chega, a ilha abre um cartão com o sino a tocar.
@@ -221,9 +221,9 @@ Precisa de um modelo com ferramentas (Groq/Gemini/Mistral, ou o local).
 - [ ] 100. **A atualização automática, de ponta a ponta.** Com a **0.4.0-beta.3 instalada** (a do instalador, não a da pasta do projeto) e a 0.4.0-beta.4 já publicada: Definições → Sobre → Atualizações → **Procurar agora**. Deve dizer que há a 0.4.0-beta.4, descarregar, e instalar quando fechas o NANO (**Reiniciar e atualizar**). Depois confirma em Sobre que a versão é a 0.4.0-beta.4. É a primeira vez que isto se experimenta num PC real e, com o nome novo do GitHub, é o teste mais importante da Beta.
 
 ### Nubi, a mascote (2026-11-26)
-- [ ] 101. Abre o NANO e carrega em **Nova conversa**. Em cima de "Bom dia" aparece a **Nubi** (uma nuvem branca e azul) a sorrir. Envia `olá`: enquanto a resposta não chega, o avatar do NANO é a Nubi com cara de pensar; quando a resposta chega, fica com a cara calma.
-- [ ] 102. Com o NANO minimizado, carrega em **Ctrl + Shift + Espaço** e fala. A ilha mostra o **microfone** enquanto ouve, a Nubi com cara de pensar em "A processar…" e a Nubi a sorrir em "A falar…". Ela tem de se ver bem no ecrã (não pode ficar pixelizada nem cortada).
-- [ ] 103. Abre o modo de voz (**Ctrl + Shift + M**): a Nubi aparece grande no círculo e muda de cara quando falas (ondas a ouvir, pontinhos a pensar, sorriso a falar).
+- [ ] 101. Abre o NANO e carrega em **Nova conversa**. Em cima de "Bom dia" aparece a **Nubi** (uma nuvem branca e azul), calma. Envia `olá`: enquanto a resposta não chega, o avatar do NANO é a Nubi com cara de pensar; quando a resposta chega, fecha os olhos contente por um instante e fica calma.
+- [ ] 102. Com o NANO minimizado, carrega em **Ctrl + Shift + Espaço** e fala. A ilha mostra o **microfone** enquanto ouve, a Nubi com cara de pensar em "A pensar…" e a Nubi de boca aberta em "A falar…". Ela tem de se ver bem no ecrã (não pode ficar pixelizada nem cortada).
+- [ ] 103. Abre o modo de voz (**Ctrl + Shift + M**): a Nubi aparece grande no círculo e muda de cara quando falas (inclina-se a ouvir, olha para o lado a pensar, mexe a boca a falar).
 - [ ] 104. Em **Definições → Geral → Modo desktop**, desliga **Mascote (Nubi)**. A ilha, o chat e o modo de voz voltam a mostrar o símbolo **N**. Fecha e volta a abrir o NANO: continua desligada. Liga outra vez e ela volta.
 
 ### Voz "mordomo" em inglês (2026-11-26)
@@ -246,6 +246,15 @@ Precisa de um modelo com ferramentas (Groq/Gemini/Mistral, ou o local).
 - [ ] 117. Instala a **voz offline** e repete o 116: agora fala a offline. Volta a **AUTO**: fala outra vez a da Microsoft.
 - [ ] 118. Definições → Privacidade em modo **LOCAL**: "Resposta falada" diz **fica no computador**. Em Definições → Sobre abre o guia inicial e confirma que a frase sobre o modo Local bate certo com o que ouviste.
 - [ ] 119. Pede para indexar um PDF normal (`indexa o ficheiro C:\...\manual.pdf`), depois um com **mais de 60 páginas** (diz que só leu as primeiras 60) e um com **mais de 15 MB** (recusa e diz porquê). Faz uma pergunta sobre o primeiro.
+
+### A nova Nubi (2026-12-23)
+- [ ] 120. **Nitidez.** Em Windows → Definições → Sistema → Ecrã → Escala, experimenta **100%**, **125%** e **150%**. Em cada uma, olha para a Nubi pequena no chat e na ilha: os olhos têm de ser duas formas nítidas, sem ficarem desfocados nem com tamanhos diferentes. Se tiveres dois ecrãs com escalas diferentes, passa a janela de um para o outro.
+- [ ] 121. **Problema.** Desliga a internet, põe o modo **CLOUD** e envia `olá`. A Nubi dessa resposta fica com cara de preocupada e um ponto **âmbar**, nunca a sorrir. Com o NANO minimizado, a ilha mostra a mesma cara e "Não consegui responder".
+- [ ] 122. **Mesmo tamanho.** No ecrã inicial e no modo de voz, liga e desliga **Mascote (Nubi)** (Definições → Geral → Modo desktop). A Nubi e o **N** têm o mesmo tamanho e o texto por baixo não sai do sítio.
+- [ ] 123. **Reduzir animações.** Liga **Reduzir animações** em Definições e carrega em **Ctrl + Shift + Espaço**. A ilha muda de estado sem nada a mexer (o microfone continua lá, com "A ouvir…"). Desliga: as barras voltam a mexer. Fecha e abre o NANO com a opção ligada: a ilha já começa parada.
+- [ ] 124. **Piscar.** Com as animações ligadas, fica no ecrã inicial uns 20 segundos: a Nubi pisca os olhos cerca de **nove em nove segundos** e não faz mais nada. A do chat nunca se mexe. Vê se é suave e se o ventilador do PC não sobe.
+- [ ] 125. **Tema claro.** Definições → Geral → tema claro: a Nubi tem um contorno azul e vê-se bem no fundo branco, no início, no chat e no modo de voz.
+- [ ] 126. **Ilha por cima de um jogo.** Com um jogo em janela sem margens, fala com o NANO: a ilha aparece, a Nubi vê-se bem e o jogo não perde fluidez.
 
 ---
 

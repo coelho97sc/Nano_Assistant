@@ -38,6 +38,7 @@ const TTL = Object.freeze({
   alert: 7000,
   download: 6000,
   chatDone: 1300,
+  chatQuestion: 6000,
   volume: 1800,
   track: 5000,
   // Play / pause pressed (on the keyboard, in Spotify, or by NANO): the
@@ -96,6 +97,11 @@ function fromChatActivity(payload) {
     case 'done':
       return { view: { state: 'done', size: 'compact', tone: 'success', icon: 'check',
         label: 'Pronto', detail: '' }, ttl: TTL.chatDone };
+    case 'question':
+      // An ambiguous target: NANO is waiting for the person to choose, in the
+      // window (a click on the island opens it). Nothing is done yet.
+      return { view: { state: 'quiet', size: 'compact', tone: 'neutral', icon: 'mark',
+        label: 'Qual delas?', detail: '' }, ttl: TTL.chatQuestion };
     case 'error':
       return { view: { state: 'error', size: 'compact', tone: 'danger', icon: 'alert',
         label: 'Não consegui responder', detail: '' }, ttl: TTL.chatError };
@@ -309,6 +315,18 @@ function fromVolume(payload) {
 /** The only media commands the island can send, and to the backend only. */
 const MEDIA_ACTIONS = Object.freeze(['play_pause', 'next', 'previous']);
 
+/**
+ * Nubi's face for each state, while she is on (Settings). A state that is not
+ * here keeps its own icon: above all the open microphone, which is a privacy
+ * sign and must look the same for everybody, and an approval's shield. The
+ * label always says the state in words as well (see island.test.js).
+ */
+const FACES = Object.freeze({
+  idle: 'calm', quiet: 'calm', busy: 'calm',
+  transcribing: 'thinking', processing: 'thinking', thinking: 'thinking',
+  speaking: 'speaking', done: 'done', error: 'error',
+});
+
 /** Voice views (lib/overlay-state.js) dressed for the island. */
 const VOICE_STYLE = Object.freeze({
   activated: { size: 'compact', tone: 'info', icon: 'mic', clock: true },
@@ -326,12 +344,15 @@ function fromVoiceView(view) {
   if (!view || !view.visible) return null;
   const style = VOICE_STYLE[view.state] || VOICE_STYLE.processing;
   const detail = typeof view.detail === 'string' ? view.detail : '';
+  const question = view.label === 'Qual delas?';
   return {
     view: {
       state: view.state, size: detail ? 'wide' : style.size, tone: style.tone, icon: style.icon,
       label: view.label || '', detail, clock: Boolean(style.clock),
       // Only the clarification list is data; the other details are fixed text.
-      detailIsData: view.label === 'Qual delas?',
+      detailIsData: question,
+      // NANO is asking which one: nothing is done yet, so nothing to smile at.
+      face: question ? 'calm' : undefined,
     },
     ttl: view.hideAfterMs > 0 ? view.hideAfterMs : 0,
   };
@@ -482,7 +503,6 @@ const EN = Object.freeze({
   // Voice (lib/overlay-state.js)
   'A ouvir…': 'Listening…',
   'A transcrever…': 'Transcribing…',
-  'A processar…': 'Thinking…',
   'A falar…': 'Speaking…',
   'Qual delas?': 'Which one?',
   'Sem comando': 'No command',
@@ -531,6 +551,7 @@ function translate(view, language) {
     size: view.size,
     tone: view.tone,
     icon: view.icon,
+    face: view.face || (Object.prototype.hasOwnProperty.call(FACES, view.state) ? FACES[view.state] : ''),
     label: line(label, 80),
     detail: line(detail, 160),
     hint: view.hint ? say(view.hint, lang) : '',
@@ -550,7 +571,7 @@ function languageOf(tag) {
 }
 
 module.exports = {
-  EN, IDLE, LAYERS, MEDIA_ACTIONS, PEEK_ZONE, TOOL_LABELS, TTL,
+  EN, FACES, IDLE, LAYERS, MEDIA_ACTIONS, PEEK_ZONE, TOOL_LABELS, TTL,
   IslandStack, fromApproval, fromChatActivity, fromMedia, fromNotice, fromReminder,
   fromVoiceView, fromVolume, humaniseTool, inPeekZone, languageOf, mediaBlip, say, trackCard,
   translate,

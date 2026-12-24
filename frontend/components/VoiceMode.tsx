@@ -19,9 +19,8 @@
 import React, { useEffect, useRef } from "react";
 
 import Icon from "./Icon";
-import NanoLogo from "./NanoLogo";
-import Nubi, { type NubiMood } from "./Nubi";
-import { useMascot } from "../lib/desktop";
+import NanoFace from "./NanoFace";
+import type { NubiMood } from "./Nubi";
 import { t } from "../lib/i18n";
 import { BRAND_NAME } from "../lib/brand";
 
@@ -44,13 +43,13 @@ export function voiceModeState(phase: string | undefined, listening: boolean): V
   return "idle";
 }
 
-/** Nubi's face for each state: she listens, thinks, and smiles while she speaks. */
+/** Nubi's face for each state of a voice turn. */
 export const NUBI_MOOD: Record<VoiceModeState, NubiMood> = {
-  idle: "calm", listening: "listening", working: "thinking", speaking: "happy",
+  idle: "calm", listening: "listening", working: "thinking", speaking: "speaking",
 };
 
 export default function VoiceMode({
-  open, phase, listening, voiceReady, lastQuestion, lastAnswer,
+  open, phase, listening, voiceReady, answering = false, lastQuestion, lastAnswer, lastFailed = false,
   onTalk, onStop, onClose,
 }: {
   open: boolean;
@@ -58,15 +57,18 @@ export default function VoiceMode({
   listening: boolean;
   /** Whether a voice turn can start at all (voice set up and not busy). */
   voiceReady: boolean;
+  /** An answer to something typed is still on its way: voice waits for it. */
+  answering?: boolean;
   lastQuestion?: string;
   lastAnswer?: string;
+  /** That last answer is the reason there is none (no key, no internet...). */
+  lastFailed?: boolean;
   onTalk: () => void;
   /** Cancel listening, or stop the answer being spoken. */
   onStop: () => void;
   onClose: () => void;
 }) {
   const state = voiceModeState(phase, listening);
-  const mascot = useMascot();
   const talkRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => { if (open) talkRef.current?.focus(); }, [open]);
@@ -88,10 +90,15 @@ export default function VoiceMode({
 
   if (!open) return null;
 
-  const label = state === "idle"
+  const waiting = state === "idle" && !voiceReady && answering;
+  const label = waiting ? t("A pensar…") : state === "idle"
     ? (voiceReady ? t("Carrega no botão ou em Espaço para falar") : t("A voz não está pronta. Abre Definições → Voz."))
     : PHASE_LABEL[phase ?? ""] ?? t("A ouvir…");
   const busy = state !== "idle";
+  // The face says what the words say: at rest it is calm, unless voice cannot
+  // start at all or the answer shown below is a failure. Never a smile at those.
+  const mood = state !== "idle" ? NUBI_MOOD[state]
+    : waiting ? "thinking" : !voiceReady || lastFailed ? "error" : "calm";
 
   return (
     <div className="voice-mode" role="dialog" aria-modal="true" aria-label={t("Modo de voz")}>
@@ -103,7 +110,7 @@ export default function VoiceMode({
       <div className="voice-mode__stage">
         <div className="voice-mode__orb" data-state={state} aria-hidden="true">
           <span className="voice-mode__ring" />
-          {mascot ? <Nubi size={150} mood={NUBI_MOOD[state]} /> : <NanoLogo size={88} />}
+          <NanoFace size={150} mood={mood} />
         </div>
         <p className="voice-mode__status" role="status" aria-live="polite">{label}</p>
 

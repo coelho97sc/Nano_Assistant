@@ -20,6 +20,40 @@ versioning policy.
 
 ## [Unreleased]
 
+### Changed — a new Nubi, one drawing everywhere (2026-12-23)
+- **One drawing.** The app and the island each had their own Nubi and they had
+  drifted apart. There is now one, `electron/overlay/nubi.js`: the island loads
+  it as a script and `frontend/components/Nubi.tsx` turns it into React. She has
+  a large dome with low puffs, blue folds like the N's material, larger eyes set
+  higher, and no cheeks or tongue.
+- **Two versions.** Large (home, voice mode) has soft volume. Small (chat and
+  island, 20 to 28 px) keeps only the big shapes and the eyes, placed on whole
+  screen pixels at 100, 125 and 150%.
+- **Six faces:** calm, listening, thinking, speaking, done and problem. She used
+  to smile in a failed answer; now a problem has its own face with an amber mark
+  and never a smile. On the island, "done" and "error" show her instead of a
+  plain icon. The microphone, tools and approvals keep their icons.
+- **The N and Nubi are the same size** in the same square
+  (`frontend/components/NanoFace.tsx`). The N was a third smaller, and the home
+  screen moved when the mascot was switched.
+- **"Reduzir animações" reaches the island** (`backend_started.reduceMotion` and
+  the `ui_motion` event). Before, only Windows' own setting did. Small, she never
+  moves; large and at rest she blinks once every nine seconds.
+- **"Pronto" is only said when there was an answer.** With no internet, no key or
+  a spent quota, NANO explains it in an ordinary reply, and the island read that
+  as a finished job. It now says "Não consegui responder", also after a spoken
+  turn, an empty reply or the step limit (`response_meta.went_unanswered`). A
+  turn that broke used to flash "Pronto" over its own error too, and a typed
+  request that needs a choice now says "Qual delas?".
+- On the light theme she has a visible outline.
+- The voice state "A processar" is now "A pensar" everywhere: the app and the
+  island used two names for the same moment.
+- Voice mode opened while a typed answer is on its way says "A pensar…" instead
+  of "A voz não está pronta".
+- Tests: `electron/test/nubi.test.js`, `electron/test/mascot.test.js`,
+  `tests/test_nubi.py` (which drives the app and the island in Chromium),
+  `tests/test_unanswered_turns.py`.
+
 ### Security — addresses, LOCAL voice and PDFs (2026-12-23)
 - **Addresses after outside content.** Opening or reading an address never
   asked, so a page saying "open https://…?d=<your data>" was enough to carry

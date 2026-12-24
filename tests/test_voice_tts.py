@@ -522,7 +522,7 @@ def test_voice_reply_tts_false_shows_the_answer_but_stays_quiet():
     runtime = _turn_runtime(engine, config={"voice": {"tts_enabled": True,
                                                       "voice_reply_tts": False}})
     exchanges: list[str] = []
-    runtime.set_observer(on_exchange=lambda tid, u, a: exchanges.append(a))
+    runtime.set_observer(on_exchange=lambda tid, u, a, answered: exchanges.append(a))
     result = asyncio.run(runtime.run_voice_turn("hotkey", chime=False))
 
     assert exchanges, "the answer must still appear in the conversation"

@@ -5,7 +5,7 @@ import { BRAND_NAME } from "../lib/brand";
 
 const SYMBOL = "/branding/nano-symbol.png";
 const WORDMARK = "/branding/nano-wordmark-original.png";
-const SYMBOL_RATIO = 360 / 289;
+export const SYMBOL_RATIO = 360 / 289;
 const WORDMARK_RATIO = 334 / 103;
 
 export default function NanoLogo({

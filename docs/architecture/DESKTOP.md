@@ -217,6 +217,14 @@ per layer and shows the most important: approval > voice > volume > notices >
 chat > music, then the resting pill. While the NANO window itself is focused
 only a voice turn stays on the island (the window already shows the rest).
 
+**Nubi and reduced motion.** `overlay/nubi.js` is the only drawing of the
+mascot: this page loads it as a script and `frontend/components/Nubi.tsx`
+imports the same file. `FACES` in `lib/island.js` says which states show her
+face; a state that is not there keeps its own icon, and listening must stay out
+of it, because the microphone is a privacy sign. The page stands still when
+Windows asks for reduced motion or when NANO's own "Reduzir animações" is on;
+the second arrives as `backend_started.reduceMotion` and `ui_motion`.
+
 Every state comes from a real backend event over the control pipe:
 `voice_phase` / `voice_turn_ended` (mapped by `lib/overlay-state.js`, as
 before), `chat_activity` (thinking / a tool step by name / done / error),

@@ -1067,7 +1067,6 @@ kbd {
   filter: drop-shadow(0 14px 12px rgba(47, 111, 237, .12));
   animation: nano-enter var(--motion-slow) var(--motion-ease) both;
 }
-.chat-hero__nubi { filter: drop-shadow(0 1px 1.5px rgba(18, 32, 58, .3)) drop-shadow(0 14px 14px rgba(47, 111, 237, .16)); }
 .chat-hero__title { animation: nano-enter var(--motion-slow) var(--motion-ease) 45ms both; }
 @keyframes nano-enter { from { opacity: 0; transform: translateY(7px) scale(.98); } to { opacity: 1; transform: none; } }
 
@@ -1288,14 +1287,10 @@ kbd {
   .thinking__text { animation: none; background: none; color: var(--text-muted); }
 }
 .thinking--standalone { display: flex; padding: var(--sp-4) 0; }
-/* Nubi in the thinking row: her thinking face beside the shimmering text. */
-.thinking__nubi { display: inline-grid; place-items: center; width: 27px; height: 26px; flex: none; }
-.thinking__mark {
-  position: relative; display: inline-grid; place-items: center; width: 27px; height: 24px;
-  flex: none; overflow: hidden;
-}
-.thinking__mark .nano-mark { width: 27px; height: 22px; }
-.thinking__mark::after {
+/* The face beside the shimmering text. The N, which has no expression to
+   change, gets a quiet sweep of light instead. */
+.thinking__face { position: relative; }
+.thinking__face[data-face="mark"]::after {
   content: ""; position: absolute; inset: 0;
   background: linear-gradient(105deg, transparent 30%, rgba(155, 199, 255, .35) 50%, transparent 70%) 100% 0 / 250% 100%;
   -webkit-mask: url('/branding/nano-symbol.png') center / contain no-repeat;
@@ -2326,27 +2321,37 @@ kbd {
 }
 
 /* ============================================================================
-   NUBI — the mascot (components/Nubi.tsx). Motion only where it says
-   something true: her waves while the microphone is open, her dots while
-   NANO thinks, and one small settle when her face changes.
+   NANO'S FACE — Nubi, or the N when she is switched off (components/
+   NanoFace.tsx). One square for both, so switching moves nothing. The drawing
+   is electron/overlay/nubi.js, shared with the island; here are only the two
+   colours that depend on the theme, and her motion.
    ========================================================================== */
-/* A soft edge so the white cloud still reads on the light theme. */
-.nubi { display: block; flex: none; overflow: visible; filter: drop-shadow(0 1px 1.5px rgba(18, 32, 58, .3)); }
-.nubi * { transform-box: fill-box; transform-origin: center; }
-.nubi__face { animation: nubi-settle 320ms var(--motion-ease) 1; }
-.nubi__waves { animation: nubi-wave 1.2s ease-in-out infinite; }
-.nubi__dots circle { animation: nubi-dot 1.2s ease-in-out infinite; }
-.nubi__dots circle:nth-child(2) { animation-delay: .2s; }
-.nubi__dots circle:nth-child(3) { animation-delay: .4s; }
-.voice-mode__orb .nubi { position: relative; }
-@keyframes nubi-settle { from { transform: scale(.92); opacity: .4; } to { transform: none; opacity: 1; } }
-@keyframes nubi-wave { 50% { opacity: .3; } }
-@keyframes nubi-dot { 50% { transform: translateY(-6px); opacity: .35; } }
+.nano-face { display: grid; place-items: center; flex: none; }
+.nubi { display: block; flex: none; overflow: visible; }
+.nubi__edge { fill: none; stroke: transparent; }
+.nubi__alert { fill: #F2C14E; }
+/* On white, the outline and the warning each clear 3:1 against the page. */
+:root[data-theme="light"] .nubi__edge { stroke: #6A92D1; }
+:root[data-theme="light"] .nubi__alert { fill: #C4850E; }
+
+/* Motion, large only. Small, she is still: a moving 24px face is a blur. A
+   blink every nine seconds at rest (Nubi.tsx keeps the time), the mouth while
+   she speaks, and nothing else. */
+.nubi__eyes, .nubi__mouth { transform-box: fill-box; transform-origin: center; }
+.nubi--blink-a .nubi__eyes { animation: nubi-blink-a 180ms ease-in-out 1; }
+.nubi--blink-b .nubi__eyes { animation: nubi-blink-b 180ms ease-in-out 1; }
+.nubi--large .nubi__mouth { animation: nubi-speak 900ms ease-in-out infinite; }
+@keyframes nubi-blink-a { 50% { transform: scaleY(.1); } }
+@keyframes nubi-blink-b { 50% { transform: scaleY(.1); } }
+@keyframes nubi-speak { 50% { transform: scaleY(.5); } }
 @media (prefers-reduced-motion: reduce) {
-  .nubi *, .nubi__face, .nubi__waves { animation: none !important; }
+  .nubi * { animation: none !important; }
 }
+:root[data-reduce-motion="true"] .nubi * { animation: none !important; }
+
+.voice-mode__orb .nano-face { position: relative; }
 @media (max-width: 640px) {
-  .voice-mode__orb .nubi { width: 112px; height: 112px; }
+  .voice-mode__orb .nano-face { transform: scale(.75); }
 }
 
 /* ============================================================================

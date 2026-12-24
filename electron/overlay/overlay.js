@@ -17,6 +17,7 @@
   const island = $('island');
   const api = window.nanoOverlay || {};
 
+  const page = document.documentElement;
   let tickTimer = null;
   let current = null;
   let pointerInside = false;
@@ -36,6 +37,48 @@
     if (value) { if (node.getAttribute('src') !== value) node.setAttribute('src', value); }
     else node.removeAttribute('src');
     return Boolean(value);
+  }
+
+  /* ── Nubi, the mascot ─────────────────────────────────────────────────── */
+
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  /** One [tag, attributes, children] of the shared drawing, as an element. */
+  function shape([tag, attributes, children]) {
+    const node = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    if (children) node.append(...children.map(shape));
+    return node;
+  }
+
+  /** Draw her face (nubi.js) at the size the stylesheet gives this spot. */
+  function drawNubi(id, mood, size) {
+    const node = $(id);
+    const dpr = window.devicePixelRatio || 1;
+    const wanted = `${mood} ${size} ${dpr}`;
+    if (node.dataset.drawn === wanted) return;
+    node.dataset.drawn = wanted;
+    const picture = NanoNubi.drawing({ mood, size, dpr, id });
+    node.setAttribute('viewBox', picture.viewBox);
+    node.replaceChildren(...picture.nodes.map(shape));
+  }
+
+  /** Moved to a screen with another scale: her pixels are placed again. */
+  function watchScale() {
+    if (typeof window.matchMedia !== 'function') return;
+    window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+      .addEventListener('change', () => { watchScale(); if (current) render(current); }, { once: true });
+  }
+
+  /* ── Reduced motion ───────────────────────────────────────────────────── */
+
+  // Two switches, either one is enough: Windows' own, and NANO's "Reduzir
+  // animações", which arrives with every view.
+  const system = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  let askedInNano = false;
+  function applyMotion() {
+    page.dataset.reduceMotion = askedInNano || (system && system.matches) ? 'true' : 'false';
   }
 
   function mmss(totalSeconds) {
@@ -93,6 +136,8 @@
 
   function render(view) {
     if (!view || typeof view !== 'object') return;
+    // The "hide" message carries no preference: the last one still holds.
+    if (typeof view.reduceMotion === 'boolean') { askedInNano = view.reduceMotion; applyMotion(); }
     const visible = view.visible !== false;
     island.dataset.visible = visible ? 'true' : 'false';
     if (!visible) {
@@ -105,11 +150,16 @@
     const pick = (value, fallback) => (typeof value === 'string' && value ? value : fallback);
     island.dataset.state = pick(view.state, 'idle');
     island.dataset.tone = pick(view.tone, 'neutral');
-    island.dataset.icon = pick(view.icon, 'mark');
     island.dataset.wake = view.wake ? 'true' : 'false';
-    // Nubi, the mascot, in place of the N mark. Her face follows data-state.
-    island.dataset.mascot = view.mascot === true ? 'true' : 'false';
-    if (view.lang) document.documentElement.lang = view.lang === 'en' ? 'en' : 'pt';
+    // Nubi, the mascot, wherever this state has a face for her. A state with
+    // none (the open microphone, a tool, an approval) keeps its icon.
+    const mascot = view.mascot === true;
+    const face = mascot && typeof view.face === 'string' ? view.face : '';
+    island.dataset.mascot = mascot ? 'true' : 'false';
+    island.dataset.icon = face ? 'nubi' : pick(view.icon, 'mark');
+    if (mascot) drawNubi('idle-nubi', 'calm', 20);
+    if (face) drawNubi('pill-nubi', face, view.size === 'wide' ? 28 : 24);
+    if (view.lang) page.lang = view.lang === 'en' ? 'en' : 'pt';
     layout(view);
 
     const media = view.media && typeof view.media === 'object' ? view.media : null;
@@ -172,5 +222,8 @@
     if (typeof api.open === 'function') api.open();
   });
 
+  applyMotion();
+  if (system) system.addEventListener('change', applyMotion);
+  watchScale();
   if (typeof api.onState === 'function') api.onState(render);
 })();

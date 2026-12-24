@@ -169,6 +169,32 @@ def _attempt(entry: Any) -> dict | None:
     return shaped
 
 
+def went_unanswered(meta: Any) -> bool:
+    """True when the words on screen say why there is no answer.
+
+    No key, no internet, a spent quota: the Brain explains it in an ordinary
+    reply, so the turn itself ends well and nothing downstream could tell it
+    from an answer -- the island said "Pronto" and the mascot smiled at "não
+    está disponível". The ledger of attempts already knows: a turn that was
+    answered ends on an attempt with the outcome "ok", and something NANO did by
+    itself (a reminder, a routine) says so in ``direct_action``.
+
+    What is not known is never reported as a failure.
+    """
+    if not isinstance(meta, dict):
+        return False
+    if meta.get("unanswered") is True:
+        return True
+    attempts = meta.get("provider_attempts")
+    if not isinstance(attempts, (list, tuple)) or meta.get("direct_action"):
+        return False
+    if not attempts:
+        return True                                 # nobody could even be asked
+    last = attempts[-1]
+    outcome = last.get("outcome") if isinstance(last, dict) else None
+    return bool(outcome) and outcome != "ok"
+
+
 def for_message(meta: Any) -> dict[str, Any]:
     """The safe, bounded metadata one assistant message carries.
 
@@ -193,6 +219,8 @@ def for_message(meta: Any) -> dict[str, Any]:
             out[key] = str(value)[:120]
 
     out["fallback_used"] = bool(meta.get("fallback_used"))
+    if went_unanswered(meta):
+        out["unanswered"] = True
 
     category = reason_category(meta.get("fallback_reason"))
     if not category:
@@ -259,4 +287,5 @@ __all__ = [
     "REASON_CATEGORIES",
     "for_message",
     "reason_category",
+    "went_unanswered",
 ]
