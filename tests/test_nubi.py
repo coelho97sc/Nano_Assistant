@@ -57,6 +57,7 @@ def test_she_moves_only_when_large_and_only_a_little(nubi_report):
 def test_reduced_motion_stills_the_app_and_the_island(nubi_report):
     _all_pass(nubi_report, 'with "Reduzir animações"', at_least=9)
     _all_pass(nubi_report, "without it, the open microphone still pulses")
+    _all_pass(nubi_report, "when the system asks for less motion", at_least=2)
 
 
 def test_she_has_an_outline_on_the_light_theme(nubi_report):

@@ -130,11 +130,22 @@ app.whenReady().then(async () => {
   const server = await serve();
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
-  const open = (width, height, extra = {}) => new BrowserWindow({
-    width, height, show: false, useContentSize: true, frame: false, ...extra,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
-                      ...(extra.webPreferences || {}) },
-  });
+  /* The system's own "reduce motion" is said here, never left to the machine:
+     GitHub's Windows runners have animations off, and there every step that
+     expects her to move failed while the app did exactly the right thing. */
+  const system = (win, motion) => win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',
+    { features: [{ name: 'prefers-reduced-motion', value: motion }] });
+  const open = async (width, height, extra = {}) => {
+    const win = new BrowserWindow({
+      width, height, show: false, useContentSize: true, frame: false, ...extra,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
+                        ...(extra.webPreferences || {}) },
+    });
+    await win.loadURL('about:blank');  // the command below never answers without a page
+    win.webContents.debugger.attach('1.3');
+    await system(win, 'no-preference');
+    return win;
+  };
   const run = (win, body) => win.webContents.executeJavaScript(`(async () => { ${PAGE_READY}\n${EYES}\n${body} })()`, true);
   const shot = async (win, name) => {
     if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name}.png`), (await win.webContents.capturePage()).toPNG());
@@ -157,7 +168,7 @@ app.whenReady().then(async () => {
 
   /* ── The app ─────────────────────────────────────────────────────────── */
 
-  const win = open(1280, 800);
+  const win = await open(1280, 800);
   // A page that broke says why, instead of only "the home screen did not appear".
   win.webContents.on('console-message', (event) => { if (event.level === 'error' && !/404/.test(event.message)) console.error('page: ' + event.message); });
   win.showInactive();
@@ -297,6 +308,15 @@ app.whenReady().then(async () => {
   await say('on_voice_phase', 'SPEAKING', '');
   const mute = await run(win, `return moving('.nubi');`);
   ok('voice mode: with "Reduzir animações" the mouth is still', mute.length === 0, mute);
+  // The switch in NANO is off, but Windows itself asks for less motion.
+  await system(win, 'reduce');
+  await visit('theme=dark');
+  const systemStill = await run(win, blink);
+  await openVoice();
+  await say('on_voice_phase', 'SPEAKING', '');
+  const quiet = await run(win, `return moving('.nubi');`);
+  ok('app: she is as still when the system asks for less motion', systemStill.after.length === 0 && quiet.length === 0, [systemStill, quiet]);
+  await system(win, 'no-preference');
 
   /* Voice that cannot start is a problem, not a smile. */
   await visit('theme=dark&voice=NOT_CONFIGURED');
@@ -329,7 +349,7 @@ app.whenReady().then(async () => {
   /* ── The island ──────────────────────────────────────────────────────── */
 
   guard.phase('the island');
-  const pill = open(560, 220, { backgroundColor: '#2b3040',
+  const pill = await open(560, 220, { backgroundColor: '#2b3040',
     webPreferences: { preload: path.join(__dirname, '..', 'overlay', 'preload.js') } });
   pill.showInactive();
   await pill.loadFile(path.join(__dirname, '..', 'overlay', 'overlay.html'));
@@ -372,6 +392,11 @@ app.whenReady().then(async () => {
   }
   const lit = await present(states.ouvir);
   ok('island: without it, the open microphone still pulses', lit.still === 'false' && lit.moving.length > 0, lit.moving);
+  await system(pill, 'reduce');
+  const hushed = await present(states.ouvir);
+  ok('island: the microphone stays, still, when the system asks for less motion',
+    hushed.icon === 'mic' && hushed.words === 'A ouvir…' && hushed.moving.length === 0, hushed);
+  await system(pill, 'no-preference');
   if (SHOTS) {
     for (const [name, view] of Object.entries(states)) { await present(view, { still: true }); await shot(pill, `ilha-${name}`); }
   }
