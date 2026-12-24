@@ -193,7 +193,7 @@ def test_terminal_statuses_are_excluded_from_the_active_set(main_module):
 
 
 def test_inspector_renders_the_cards_the_design_calls_for(inspector):
-    for title in ("Tarefa atual", "Modelo & provedor", "Voz & wake phrase",
+    for title in ("Tarefa atual", "Modelo e serviço de IA", "Voz & wake phrase",
                   "Saúde do sistema", "Atividade recente"):
         assert title in inspector, f"the inspector lost the '{title}' card"
 

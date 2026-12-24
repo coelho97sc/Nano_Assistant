@@ -60,7 +60,7 @@ export default function FirstRunGuide({
             <h3>{t("Escolhe o cérebro do NANO")}</h3>
             <p className="muted">{t("Na cloud (Groq, Gemini ou Mistral) as respostas são rápidas e precisas de uma chave de API gratuita. No modo Local, com o Ollama, as tuas mensagens e as respostas faladas ficam no computador.")}</p>
             <MetricRow label={t("Chat")} value={<StatusIndicator state={providers ? (usable ? "READY" : "SETUP_REQUIRED") : "UNKNOWN"}
-              label={providers ? (usable ? t("Provedor disponível") : t("Configura um provedor para conversar")) : t("A verificar provedores…")} />} />
+              label={providers ? (usable ? t("Serviço de IA disponível") : t("Configura um serviço de IA para conversar")) : t("A verificar os serviços de IA…")} />} />
             <div className="inline first-run__actions">
               <Button variant={usable ? "default" : "primary"} onClick={() => onSettings("ai")}>{t("Configurar IA")}</Button>
               <Button onClick={onRefresh}>{t("Verificar novamente")}</Button>
@@ -81,7 +81,7 @@ export default function FirstRunGuide({
             </ul>
             <details className="first-run__details">
               <summary>{t("Mais detalhes")}</summary>
-              <p className="muted">{t("No modo Automático ou Cloud, o texto das mensagens vai para o provedor escolhido, e a resposta falada pode usar uma voz online (Microsoft), que recebe o texto lido. No modo Local só falam as vozes deste PC; se não houver nenhuma, a resposta fica só escrita. As pesquisas, o tempo e as atualizações usam a internet em qualquer modo. O NANO não envia relatórios de diagnóstico automaticamente.")}</p>
+              <p className="muted">{t("No modo Automático ou Cloud, o texto das mensagens vai para o serviço de IA escolhido, e a resposta falada pode usar uma voz online (Microsoft), que recebe o texto lido. No modo Local só falam as vozes deste PC; se não houver nenhuma, a resposta fica só escrita. As pesquisas, o tempo e as atualizações usam a internet em qualquer modo. O NANO não envia relatórios de diagnóstico automaticamente.")}</p>
               {location?.data_dir && <code className="first-run__path">{location.data_dir}</code>}
               <MetricRow label={t("Voz (opcional)")} value={<StatusIndicator state={readiness?.voice?.state} />} />
               <div className="inline first-run__actions">

@@ -176,7 +176,7 @@ export default function Rail({
   view: ViewId;
   onView: (view: ViewId) => void;
   counts: NavCounts;
-  /** The product version, shown small in the footer. */
+  /** The product version, in the "?" tooltip; in full in Definições → Sobre. */
   version?: string;
   threads: Thread[];
   /** The thread the Brain is holding. It is also the one on screen. */
@@ -492,9 +492,9 @@ export default function Rail({
         />
         {!collapsed && onHelp && (
           <button type="button" className="icon-btn rail__help" onClick={onHelp}
-                  aria-label={t("Atalhos de teclado")} title={t("Atalhos de teclado (?)")}>?</button>
+                  aria-label={t("Atalhos de teclado")}
+                  title={[t("Atalhos de teclado (?)"), version].filter(Boolean).join(" · ")}>?</button>
         )}
-        {!collapsed && version && <span className="rail__version">{version}</span>}
       </div>
 
       <ConfirmDialog

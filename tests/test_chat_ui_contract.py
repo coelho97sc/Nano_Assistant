@@ -297,6 +297,25 @@ def test_a_failed_turn_releases_the_indicator_and_says_what_happened(chat_report
     _passed(chat_report, "a failed turn is not left marked as still streaming")
 
 
+def test_pc_actions_are_named_in_words_in_the_chat(chat_report):
+    """"pc_storage_info" twice on screen is the app talking to its developer."""
+    _passed(chat_report, "a PC action is named in words")
+    _passed(chat_report, "the line under the answer does not repeat what the card says")
+    _passed(chat_report, "a finished PC action keeps its plain name")
+
+
+def test_an_error_is_said_once(chat_report):
+    """The red answer and a red toast used to say the same failure twice."""
+    _passed(chat_report, "an error written in the conversation is not repeated in a toast")
+    _passed(chat_report, "a rate limit announced by its banner is not repeated in a toast")
+    _passed(chat_report, "an error in a conversation that is out of sight still raises a toast")
+
+
+def test_an_error_under_the_voice_mode_is_not_lost(chat_report):
+    _passed(chat_report, "the voice mode opens over a running answer")
+    _passed(chat_report, "half-written answer that fails under the voice mode")
+
+
 def test_a_rate_limited_turn_ends_and_names_its_real_wait(chat_report):
     """Driven as core/main.py really emits it: on_rate_limited and then always
     on_stream_end. The wait is read from `wait_seconds`, which is the key

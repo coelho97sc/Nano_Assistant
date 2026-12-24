@@ -42,7 +42,7 @@ SENSITIVE_TOOLS: dict[str, dict] = {
     # Removing one of the person's routines. Saving one runs nothing and asks
     # only after outside content was read (UNATTENDED_AFTER_TRUSTED_ONLY).
     "routine_delete": {"check": lambda _args: True, "message": "Vou apagar uma das tuas rotinas. Confirmas?"},
-    "rag_index_pdf": {"check": lambda _args: True, "message": "Vou ler e indexar um documento local na memória do Nano Assistant. Confirmas?"},
+    "rag_index_pdf": {"check": lambda _args: True, "message": "Vou ler e indexar um documento local na memória do NANO Assistant. Confirmas?"},
 }
 
 #: Tools that run without a card only while the turn has read nothing from

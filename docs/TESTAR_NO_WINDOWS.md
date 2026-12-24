@@ -64,7 +64,7 @@ Faz **duplo-clique em `NANO_DESKTOP.bat`** dentro da pasta.
 - Se algum passo disser `FAILED`, a própria janela diz a razão e o comando
   para resolver. Tira uma fotografia e manda-me.
 - Fechar a janela do NANO **não** o desliga: fica no tabuleiro (ao pé do relógio).
-  Para sair mesmo, clica com o botão direito no ícone e escolhe **Sair do Nano**.
+  Para sair mesmo, clica com o botão direito no ícone e escolhe **Sair do NANO**.
 
 Alternativa sem Electron: `NANO.bat` abre o NANO no navegador (sem tabuleiro,
 sem atalho global, sem overlay de voz).
@@ -255,6 +255,14 @@ Precisa de um modelo com ferramentas (Groq/Gemini/Mistral, ou o local).
 - [ ] 124. **Piscar.** Com as animações ligadas, fica no ecrã inicial uns 20 segundos: a Nubi pisca os olhos cerca de **nove em nove segundos** e não faz mais nada. A do chat nunca se mexe. Vê se é suave e se o ventilador do PC não sobe.
 - [ ] 125. **Tema claro.** Definições → Geral → tema claro: a Nubi tem um contorno azul e vê-se bem no fundo branco, no início, no chat e no modo de voz.
 - [ ] 126. **Ilha por cima de um jogo.** Com um jogo em janela sem margens, fala com o NANO: a ilha aparece, a Nubi vê-se bem e o jogo não perde fluidez.
+
+### Primeiras correções da auditoria visual (2026-12-23)
+- [ ] 127. **"Definições" inteiro.** Muda o tamanho da janela do NANO, de larga a estreita (e com o Windows a 125% e 150%). Na barra da esquerda lê-se sempre **Definições** por inteiro.
+- [ ] 128. **Tema escuro.** Se nunca escolheste um tema, o NANO abre escuro. Escolhe **Claro**, fecha mesmo o NANO e volta a abrir: continua claro. Repete com **Como o Windows**.
+- [ ] 129. **Nomes das ações.** Pede `quanto espaço livre tenho no disco?`. No chat e na ilha deve ler-se algo como "A ver o espaço em disco…" e depois "Ver o espaço em disco", nunca `pc_storage_info`. Muda a língua para inglês e repete.
+- [ ] 130. **Um erro, uma vez.** Desliga a internet, põe o modo **CLOUD** e manda uma mensagem. Aparece a explicação na conversa, sem um segundo aviso no canto. Repete, muda para a **Agenda** antes de a resposta falhar: aí aparece o aviso. A ilha não pode dizer "Pronto" depois do erro.
+- [ ] 131. **Modo avançado.** Com ele desligado, a secção PC não mostra **Tarefas** e o painel do lado não mostra "Agentes". Liga-o em Definições → Geral: voltam.
+- [ ] 132. **Textos.** Em Definições → Voz → testar o "Ei Nano" lê-se **Reconheci** ou **Não reconheci**. Em PC → Componentes (Modo avançado) a visão já não diz "Ainda não implementado".
 
 ---
 

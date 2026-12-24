@@ -130,7 +130,7 @@ export type ReadinessPayload = {
   emergencyStop: boolean;
   autonomyMode: string;
   browser: { state: string };
-  vision: { state: string };
+  vision: { state: string; screenEnabled?: boolean };
 };
 
 export type TaskRow = {

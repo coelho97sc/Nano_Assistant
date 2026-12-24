@@ -168,7 +168,7 @@ def _existing(value: str, *, must_be_file: bool = False,
         raise PCControlError("not_found", f"'{text}' não existe.")
     if files.is_protected(path):
         raise PCControlError("protected_path",
-                             "Esse caminho está protegido e o Nano não lhe toca.")
+                             "Esse caminho está protegido e o NANO não lhe toca.")
     if must_be_file and not path.is_file():
         raise PCControlError("invalid_input", f"'{path.name}' não é um ficheiro.")
     if must_be_directory and not path.is_dir():
@@ -208,7 +208,7 @@ def validate_text_filename(name) -> str:
     if suffix in files.EXECUTABLE_EXTENSIONS or suffix not in TEXT_EXTENSIONS:
         raise PCControlError(
             "blocked",
-            f"O Nano só cria ficheiros de texto simples; '{suffix}' não é um deles.",
+            f"O NANO só cria ficheiros de texto simples; '{suffix}' não é um deles.",
             allowed=sorted(TEXT_EXTENSIONS))
     return candidate
 
@@ -265,13 +265,13 @@ def _destination_for(source: Path, destination: str) -> Path:
 
     if files.is_protected(target):
         raise PCControlError("protected_path",
-                             "O destino está protegido e o Nano não escreve lá.")
+                             "O destino está protegido e o NANO não escreve lá.")
     if target.suffix.lower() in files.EXECUTABLE_EXTENSIONS:
         # Copying a document to `payload.bat` would turn a file operation into
         # authoring an executable, which is the boundary file.open defends too.
         raise PCControlError(
             "blocked",
-            f"O Nano não cria ficheiros com a extensão '{target.suffix.lower()}'.")
+            f"O NANO não cria ficheiros com a extensão '{target.suffix.lower()}'.")
     if target == source:
         raise PCControlError("invalid_input", "A origem e o destino são o mesmo ficheiro.")
     if target.exists():
@@ -286,7 +286,7 @@ def copy_file(source, destination) -> dict:
     if src.stat().st_size > MAX_COPY_BYTES:
         raise PCControlError(
             "invalid_input",
-            f"O ficheiro é demasiado grande para o Nano copiar "
+            f"O ficheiro é demasiado grande para o NANO copiar "
             f"({src.stat().st_size // (1024 * 1024)} MB).")
     target = _destination_for(src, destination)
     try:
@@ -323,7 +323,7 @@ def rename_path(source, new_name) -> dict:
         if suffix in files.EXECUTABLE_EXTENSIONS:
             raise PCControlError(
                 "blocked",
-                f"O Nano não renomeia ficheiros para a extensão '{suffix}'.")
+                f"O NANO não renomeia ficheiros para a extensão '{suffix}'.")
         if not suffix and src.suffix:
             # Dropping the extension silently is how a document stops opening.
             name = f"{name}{src.suffix}"

@@ -247,7 +247,7 @@ execução, recompila o frontend apenas quando necessário e entrega o controlo 
 shell Electron. A janela só aparece depois de o backend estar pronto.
 
 Fechar a janela principal **esconde o Nano no tray** para que a hotkey global
-continue disponível. Para sair completamente, usa **Sair do Nano** no menu do
+continue disponível. Para sair completamente, usa **Sair do NANO** no menu do
 tray.
 
 ### Modo navegador
@@ -268,7 +268,12 @@ overlay de voz desktop.
 - rail de navegação por **Chat · Ferramentas · PC · Memória · Definições**
 - rail de conversas à esquerda, com pesquisa, seleção múltipla e eliminação
 - superfícies em carvão, com azul suave reservado para foco e estados ativos
-- tema escuro por omissão e tema claro opcional, com tokens semânticos
+- tema escuro por omissão no PC (o "Claro" e o "Como o Windows" continuam
+  disponíveis e quem os escolheu mantém a escolha), com tokens semânticos
+- as ações do PC aparecem no chat e na ilha em palavras simples, em português e
+  inglês ("A ver o espaço em disco…"), nunca pelo nome interno
+- cada erro é dito uma só vez
+- Tarefas, Agentes e Integrações só aparecem no **Modo avançado**
 - símbolo N e wordmark aprovados na aplicação
 - ícone próprio no Windows, taskbar e tray
 - composer flutuante e responsivo

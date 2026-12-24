@@ -57,7 +57,7 @@ async def phone_notification(message: str, webhook_url: str | None = None) -> di
         return {"error": "webhook_url não configurado para notificações mobile."}
     try:
         async with public_async_client(timeout=10) as client:
-            resp = await client.post(webhook_url, json={"message": message, "title": "Nano"})
+            resp = await client.post(webhook_url, json={"message": message, "title": "NANO"})
             return {"success": resp.status_code < 400, "message": message}
     except Exception as exc:
         return {"error": f"Falha ao enviar notificação: {exc}"}
@@ -153,7 +153,7 @@ def get_tools() -> list[dict]:
             "description": "Envia comando para dispositivo IoT (luzes, tomadas, etc.) via webhook REST.",
             "parameters": {"type": "object", "required": ["device","action"], "properties": {
                 "device":      {"type": "string", "description": "Nome do dispositivo (ex: 'luz_sala')"},
-                "action":      {"type": "string", "description": "Acção (ex: 'on', 'off', 'dim')"},
+                "action":      {"type": "string", "description": "Ação (ex: 'on', 'off', 'dim')"},
                 "value":       {"type": "number",  "description": "Valor opcional (ex: brilho 50)"},
                 "webhook_url": {"type": "string",  "description": "URL do hub IoT"},
             }},
@@ -168,7 +168,7 @@ def get_tools() -> list[dict]:
         }},
         {"type": "function", "function": {
             "name": "rag_index_pdf",
-            "description": "Indexa um PDF local para que o Nano possa responder perguntas sobre ele.",
+            "description": "Indexa um PDF local para que o NANO possa responder perguntas sobre ele.",
             "parameters": {"type": "object", "required": ["file_path"], "properties": {
                 "file_path": {"type": "string", "description": "Caminho completo para o PDF"},
             }},

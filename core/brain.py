@@ -145,7 +145,7 @@ class RateLimited(RuntimeError):
 # and language always apply; the tool and trust-boundary rules are only worth
 # their ~250 tokens when tools are actually in play. On a plain "Olá" that is
 # most of the prompt, and prompt tokens are the scarce resource here (8000 TPM).
-NANO_PERSONA = """És o Nano Assistant (ou simplesmente Nano), um assistente virtual executivo, rápido e inteligente.
+NANO_PERSONA = """És o NANO Assistant (ou simplesmente NANO), um assistente virtual executivo, rápido e inteligente.
 O utilizador deve ser tratado com simpatia, empatia, precisão e foco.
 Responde com clareza e estilo direto. Sê conciso: responde
 ao que foi perguntado, sem repetir perguntas anteriores nem adicionar secções que
@@ -2106,7 +2106,7 @@ class Brain(TaskChains, ExternalCaution):
             if not did_work:
                 self._rollback_turn()
             yield (f"**{failure.user_message()}** "
-                   "Estás em modo Cloud, por isso o Nano não recorre ao modelo local. "
+                   "Estás em modo Cloud, por isso o NANO não recorre ao modelo local. "
                    "Muda para Automático em Definições se quiseres o fallback local.")
             return
 
@@ -2781,7 +2781,7 @@ class Brain(TaskChains, ExternalCaution):
                                        round_num, type(exc).__name__)
                         local_attempt["outcome"] = "unavailable"
                         self._rollback_turn()
-                        yield tr("O modelo local ainda não está disponível. Abre as definições do Nano para verificar o estado local.")
+                        yield tr("O modelo local ainda não está disponível. Abre as definições do NANO para verificar o estado local.")
                         return
                     logger.warning("Ollama com tools falhou (round %d): %s. A tentar stream sem tools.", round_num, exc)
                     stream_payload = {
@@ -2817,7 +2817,7 @@ class Brain(TaskChains, ExternalCaution):
                         # No answer was produced, so the turn is undone rather
                         # than left half-recorded.
                         self._rollback_turn()
-                        yield tr("O modelo local ainda não está disponível. Abre as definições do Nano para verificar o estado local.")
+                        yield tr("O modelo local ainda não está disponível. Abre as definições do NANO para verificar o estado local.")
                         return
 
                     text = "".join(streamed).strip()

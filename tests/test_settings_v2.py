@@ -582,7 +582,7 @@ def test_the_conversation_panel_can_show_both_halves():
     tests/test_chat_ui_contract.py.
     """
     code = _strip_comments(_read(FRONTEND / "components" / "Conversation.tsx"))
-    for label, field in (("Provedor", "meta.provider"), ("Modelo", "meta.model")):
+    for label, field in (("Serviço de IA", "meta.provider"), ("Modelo", "meta.model")):
         row = re.search(rf"<dt>(?:{{t\(\")?{label}(?:\"\)}})?</dt>\s*<dd>(.*?)</dd>", code, re.S)
         assert row, f"the technical-details panel has no {label} row"
         assert field in row.group(1), (
@@ -789,6 +789,14 @@ def test_activity_and_tasks_are_distinct_destinations_with_different_vocabulary(
     assert step["pass"], step["detail"]
 
 
+def test_tasks_and_agents_are_only_in_advanced_mode(drive_report):
+    for label in ("outside Modo avancado the PC section offers no Tarefas tab",
+                  "outside Modo avancado the state page shows no agents or integrations rows",
+                  "in Modo avancado the state page shows the agents row"):
+        step = _step(drive_report, label)
+        assert step["pass"], step["detail"]
+
+
 def test_activity_honest_empty_state_is_distinct_from_filtered_empty(drive_report):
     label = "the filtered-empty state is distinct from the true-empty state"
     step = _step(drive_report, label)
@@ -821,6 +829,14 @@ def test_ai_selector_stays_inside_the_viewport_at_every_required_size(drive_repo
     for viewport in ("1920x1080", "1600x900", "1366x768", "1280x720", "940x620"):
         label = "AI selector fits inside the viewport at " + viewport
         step = _step(drive_report, label)
+        assert step["pass"], step["detail"]
+
+
+def test_the_settings_label_is_never_cut(drive_report):
+    """It read "Defini..." next to the version number. Measured at every
+    required window size, including the drawer."""
+    for viewport in ("1920x1080", "1600x900", "1366x768", "1280x720", "940x620"):
+        step = _step(drive_report, "the Settings label is not cut at " + viewport)
         assert step["pass"], step["detail"]
 
 

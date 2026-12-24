@@ -111,32 +111,16 @@ function fromChatActivity(payload) {
 }
 
 /**
- * What a tool step is called on the island. The chat window shows the raw
- * tool name in its tool card; the island has one line, so the common tools get
- * a sentence and the rest a readable name ("web navigate extract").
+ * What a tool step is called on the island: the same table the chat uses
+ * (tool-labels.json: Portuguese infinitive, English imperative, English -ing).
+ * A tool that is not in it gets a readable name ("web navigate extract").
  */
-const TOOL_LABELS = Object.freeze({
-  web_search: 'A pesquisar na web…',
-  deep_research: 'A investigar a fundo…',
-  web_navigate_extract: 'A ler uma página…',
-  web_extract_prices: 'A comparar preços…',
-  web_interact: 'A usar uma página…',
-  web_screenshot: 'A capturar uma página…',
-  set_reminder: 'A criar um lembrete…',
-  list_reminders: 'A ver os lembretes…',
-  cancel_reminder: 'A cancelar um lembrete…',
-  calendar_add_event: 'A marcar na agenda…',
-  calendar_list_events: 'A ver a agenda…',
-  calendar_delete_event: 'A mudar a agenda…',
-  remember_fact: 'A guardar na memória…',
-  list_facts: 'A ver a memória…',
-  forget_fact: 'A esquecer…',
-  memory_search_history: 'A procurar na memória…',
-  rag_search: 'A procurar nos documentos…',
-  system_stats: 'A ver o estado do PC…',
-  organize_downloads: 'A arrumar as transferências…',
-  task_plan: 'A executar um plano…',
-});
+const NAMES = require('./tool-labels.json');
+
+const running = ([pt]) => `A ${pt.charAt(0).toLowerCase()}${pt.slice(1)}…`;
+
+const TOOL_LABELS = Object.freeze(Object.fromEntries(
+  Object.entries(NAMES).map(([tool, entry]) => [tool, running(entry)])));
 
 function toolLabel(name) {
   return Object.prototype.hasOwnProperty.call(TOOL_LABELS, name) ? TOOL_LABELS[name] : null;
@@ -480,40 +464,21 @@ const EN = Object.freeze({
   'Em pausa': 'Paused',
   'Volume': 'Volume',
   'Sem som': 'Muted',
-  'A pesquisar na web…': 'Searching the web…',
-  'A investigar a fundo…': 'Researching in depth…',
-  'A ler uma página…': 'Reading a page…',
-  'A comparar preços…': 'Comparing prices…',
-  'A usar uma página…': 'Using a page…',
-  'A capturar uma página…': 'Capturing a page…',
-  'A criar um lembrete…': 'Setting a reminder…',
-  'A ver os lembretes…': 'Checking reminders…',
-  'A cancelar um lembrete…': 'Cancelling a reminder…',
-  'A marcar na agenda…': 'Adding to the calendar…',
-  'A ver a agenda…': 'Checking the calendar…',
-  'A mudar a agenda…': 'Changing the calendar…',
-  'A guardar na memória…': 'Saving to memory…',
-  'A ver a memória…': 'Checking memory…',
-  'A esquecer…': 'Forgetting…',
-  'A procurar na memória…': 'Searching memory…',
-  'A procurar nos documentos…': 'Searching documents…',
-  'A ver o estado do PC…': 'Checking the PC…',
-  'A arrumar as transferências…': 'Tidying downloads…',
-  'A executar um plano…': 'Running a plan…',
+  ...Object.fromEntries(Object.values(NAMES).map((entry) => [running(entry), `${entry[2]}…`])),
   // Voice (lib/overlay-state.js)
   'A ouvir…': 'Listening…',
   'A transcrever…': 'Transcribing…',
   'A falar…': 'Speaking…',
   'Qual delas?': 'Which one?',
   'Sem comando': 'No command',
-  'O Nano ainda está a arrancar': 'NANO is still starting',
+  'O NANO ainda está a arrancar': 'NANO is still starting',
   'A voz está desligada': 'Voice is off',
   'Microfone ocupado': 'Microphone busy',
   'Sem acesso ao microfone': 'No microphone access',
   'Não ouvi nada': "I didn't hear anything",
   'Sem áudio do microfone': 'No audio from the microphone',
   'Não percebi': "I didn't catch that",
-  'O Nano já está ocupado': 'NANO is already busy',
+  'O NANO já está ocupado': 'NANO is already busy',
   'turno de {0}': '{0} turn',
 });
 

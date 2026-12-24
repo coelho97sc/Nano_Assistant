@@ -602,6 +602,34 @@ app.whenReady().then(async () => {
   await sleep(400);
   ok('switching back to Tudo restores the full list', qa('.row-item').length === 3);
 
+  /* Tarefas and the agents rows are for Modo avançado only. */
+  const subtabs = () => qa('.subtab').map((el) => el.textContent.trim().replace(/[0-9]+$/, ''));
+  ok('outside Modo avancado the PC section offers no Tarefas tab',
+     !subtabs().includes('Tarefas'), subtabs().join(' / '));
+  openSubtab('Estado');
+  await sleep(700);
+  ok('outside Modo avancado the state page shows no agents or integrations rows',
+     !byText('.page__inner .metric-row', 'Agentes') && !byText('.page__inner .metric-row', 'Integrações'),
+     qa('.page__inner .metric-row').map((el) => el.textContent.trim()).join(' | ').slice(0, 200));
+
+  /* The diagnostics step above left a partial desktop shell behind; Geral is
+     the browser's Geral here. */
+  delete window.nanoApp;
+  byText('.rail-nav__item', 'Definições')?.click();
+  await sleep(600);
+  railItem('Geral')?.click();
+  await sleep(600);
+  qa('.toggle-row').find((row) => row.textContent.includes('Modo avançado'))
+    ?.querySelector('[role="switch"]')?.click();
+  await sleep(500);
+  byText('.rail-nav__item', 'PC')?.click();
+  await sleep(600);
+  openSubtab('Estado');
+  await sleep(700);
+  ok('in Modo avancado the state page shows the agents row',
+     !!byText('.page__inner .metric-row', 'Agentes'),
+     subtabs().join(' / '));
+
   openSubtab('Tarefas');
   await sleep(600);
   const taskTabLabels = qa('.page__inner .tab').map((el) => el.textContent.trim());
@@ -685,7 +713,24 @@ app.whenReady().then(async () => {
     rect.left >= 0 && rect.top >= 0 &&
     rect.right <= window.innerWidth + 1 && rect.bottom <= window.innerHeight + 1;
   const navLabels = Array.from(document.querySelectorAll('.rail-nav__item')).map((el) => el.textContent.trim());
+  // The Settings row of the sidebar, read in the same pass: it used to be cut
+  // to "Defini..." by the version number sharing its line. In a narrow window
+  // the sidebar is icons only until it is opened as a drawer.
+  const settingsRow = () => document.querySelector('.rail__footer .rail-nav__label');
+  if (!settingsRow()) {
+    (document.querySelector('.rail__toggle') || document.querySelector('.topbar__menu'))?.click();
+    await sleep(400);
+    // This window never paints, so CSS transitions do not advance on their
+    // own: the drawer was measured half open (60px wide, or with the icon
+    // column's padding where reduced motion is on, as on GitHub's Windows).
+    // A person's window paints and they end at once.
+    // Transitions only: a looping animation cannot be finished.
+    document.getAnimations().filter((a) => a instanceof CSSTransition).forEach((a) => a.finish());
+  }
+  const settingsLabel = settingsRow();
   return {
+    settings: settingsLabel && { client: settingsLabel.clientWidth, scroll: settingsLabel.scrollWidth,
+      rail: document.querySelector('.rail').getBoundingClientRect().width },
     ok: withinViewport && rect.width > 100 && rect.height > 50 && navLabels.length === 6,
     withinViewport, width: rect.width, height: rect.height,
     viewport: { w: window.innerWidth, h: window.innerHeight },
@@ -700,6 +745,12 @@ app.whenReady().then(async () => {
       label: `AI selector fits inside the viewport at ${viewport.name}`,
       pass: !!(outcome && outcome.ok),
       detail: JSON.stringify(outcome),
+    });
+    const label = outcome && outcome.settings;
+    viewportSteps.push({
+      label: `the Settings label is not cut at ${viewport.name}`,
+      pass: !!label && label.rail > 150 && label.client > 0 && label.scroll <= label.client,
+      detail: JSON.stringify(label),
     });
   }
   result.steps.push(...viewportSteps);

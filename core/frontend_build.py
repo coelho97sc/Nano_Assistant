@@ -41,6 +41,9 @@ WATCHED_FILES = (
     "tailwind.config.ts",
 )
 
+# Files outside frontend/ that the build reads in, relative to the repository.
+OUTSIDE_FILES = ("version.json", "electron/lib/tool-labels.json")
+
 # Never walked: huge, generated, or the build output itself.
 IGNORED_DIRS = {"node_modules", "out", ".next", ".git", "__pycache__"}
 
@@ -54,6 +57,10 @@ def _iter_sources(frontend: Path | None = None):
     base = frontend or FRONTEND
     for name in WATCHED_FILES:
         path = base / name
+        if path.is_file():
+            yield path
+    for name in OUTSIDE_FILES:
+        path = base.parent / name
         if path.is_file():
             yield path
     for name in WATCHED_DIRS:

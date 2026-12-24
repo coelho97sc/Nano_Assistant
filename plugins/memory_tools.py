@@ -207,7 +207,7 @@ def get_tools() -> list[dict]:
         }},
         {"type": "function", "function": {
             "name": "list_facts",
-            "description": "Lista tudo o que o Nano sabe de forma persistente sobre o utilizador.",
+            "description": "Lista tudo o que o NANO sabe de forma persistente sobre o utilizador.",
             "parameters": {"type": "object", "properties": {}},
         }},
         {"type": "function", "function": {

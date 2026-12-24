@@ -43,7 +43,7 @@ def describe(action) -> tuple[str, str, str]:
     key = str(action or "").strip().lower()
     if key not in ACTIONS:
         raise PCControlError("invalid_input",
-                             f"'{action}' não é uma acção de energia conhecida.",
+                             f"'{action}' não é uma ação de energia conhecida.",
                              allowed=sorted(ACTIONS))
     label, headline = ACTIONS[key]
     return key, label, headline
@@ -51,7 +51,7 @@ def describe(action) -> tuple[str, str, str]:
 
 def _require_windows() -> None:
     if not winapi.IS_WINDOWS:
-        raise PCControlError("unsupported_platform", "Estas acções só funcionam no Windows.")
+        raise PCControlError("unsupported_platform", "Estas ações só funcionam no Windows.")
 
 
 def lock() -> dict:

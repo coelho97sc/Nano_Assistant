@@ -29,7 +29,7 @@ NANO atualiza-se sozinho quando sai uma versão nova (ver `docs/UPDATES.md`).
    voz se não estiver pronta. A wake phrase começa desligada.
 
 O guia pode ser reaberto em **Definições → Sobre**. Fechar a janela esconde-a
-no tabuleiro; escolhe **Sair do Nano** no tabuleiro para encerrar completamente.
+no tabuleiro; escolhe **Sair do NANO** no tabuleiro para encerrar completamente.
 
 ## Dados e privacidade
 
@@ -56,7 +56,7 @@ Ollama e só fala com as vozes do PC (a offline, se instalada, e a do Windows). 
 | Ollama ausente ou sem modelo | Instala/inicia o Ollama e descarrega um modelo, ou configura cloud |
 | Voz indisponível | Usa texto; verifica dependências opcionais, dispositivo e permissões do Windows |
 | Arranque falhou | Fecha outras instâncias, verifica espaço e acesso à pasta de dados; reinstala a mesma versão se necessário |
-| Motor parou | Usa Reiniciar o Nano no tabuleiro ou sai e volta a abrir |
+| Motor parou | Usa Reiniciar o NANO no tabuleiro ou sai e volta a abrir |
 | Interface não carrega | Após duas tentativas automáticas, escolhe tentar novamente ou sair |
 
 **Sobre → Copiar diagnóstico** prepara apenas versão, plataforma, arquitetura,

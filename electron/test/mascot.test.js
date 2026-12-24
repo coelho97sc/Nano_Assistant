@@ -154,7 +154,7 @@ test('each state has its face, and the written state is always there with it', (
     [voice(overlayState.fromTurnEnd({ ok: true, answered: true })), 'done', 'Pronto'],
     [voice(overlayState.fromTurnEnd({ ok: false, error: 'microphone_failed' })), 'error', 'Sem acesso ao microfone'],
     [voice(overlayState.fromTurnEnd({ cancelled: true, error: 'no_speech' })), 'calm', 'Não ouvi nada'],
-    [voice(overlayState.busyView({ active_source: 'wake' })), 'calm', 'O Nano já está ocupado'],
+    [voice(overlayState.busyView({ active_source: 'wake' })), 'calm', 'O NANO já está ocupado'],
     [chat('thinking'), 'thinking', 'A pensar…'],
     [chat('done'), 'done', 'Pronto'],
     [chat('error'), 'error', 'Não consegui responder'],

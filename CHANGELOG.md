@@ -20,6 +20,22 @@ versioning policy.
 
 ## [Unreleased]
 
+### Changed — first fixes from the visual audit (2026-12-23)
+- **Dark by default on the PC.** Also for an older install that never chose a
+  theme. "Claro" and "Como o Windows", once chosen, are kept.
+- **Actions in plain words.** The chat, the side panel and the island take each
+  action's name from one table (`electron/lib/tool-labels.json`), in Portuguese
+  and English. The line under the answer no longer repeats what the card says.
+- **One error, once.** No toast on top of an answer that already shows the
+  failure; it still appears when that answer is out of sight.
+- **"Definições" is never cut** in the sidebar. The version number moved from
+  beside it to the "?" button's tooltip (and stays in Definições → Sobre).
+- **Tasks and Agents only in Modo avançado.**
+- **Wrong or uneven words:** the wake-word test says "Reconheci" instead of
+  "MATCH"; the components page no longer says vision "is not implemented";
+  "serviço de IA" ("AI service") everywhere instead of "provedor"/"fornecedor";
+  "ação"/"exato"; the brand is always "NANO".
+
 ### Changed — a new Nubi, one drawing everywhere (2026-12-23)
 - **One drawing.** The app and the island each had their own Nubi and they had
   drifted apart. There is now one, `electron/overlay/nubi.js`: the island loads

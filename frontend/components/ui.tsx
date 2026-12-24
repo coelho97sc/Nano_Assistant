@@ -58,7 +58,7 @@ const STATE_LABEL: Record<string, string> = {
   MODEL_MISSING: t("Modelo em falta"),
   MODEL_UNAVAILABLE: t("Modelo indisponível"),
   MODEL_LOADING: t("A carregar modelo"),
-  PROVIDER_READY: t("Provedor pronto"),
+  PROVIDER_READY: t("Serviço de IA pronto"),
   STT_UNAVAILABLE: t("Transcrição indisponível"),
   MIC_UNAVAILABLE: t("Microfone indisponível"),
   OLLAMA_UNAVAILABLE: t("Ollama indisponível"),

@@ -43,12 +43,12 @@ export const MODES: { value: ProviderMode; label: string; hint: string }[] = [
   {
     value: "AUTO",
     label: t("Automático"),
-    hint: t("Provedor cloud preferido primeiro. Se falhar, o NANO continua no outro provedor cloud e, por fim, no modelo local."),
+    hint: t("Primeiro o serviço de IA preferido. Se falhar, o NANO continua no outro serviço na nuvem e, por fim, no modelo local."),
   },
   {
     value: "CLOUD",
     label: t("Cloud"),
-    hint: t("Apenas o provedor cloud escolhido. Se não estiver disponível, o NANO diz — nunca muda sozinho."),
+    hint: t("Apenas o serviço de IA na nuvem escolhido. Se não estiver disponível, o NANO diz — nunca muda sozinho."),
   },
   {
     value: "LOCAL",
@@ -121,7 +121,7 @@ export function providerLabel(providers: ProviderPayload | null, offline = false
   if (!route) return t("A ligar…");
   const mode = providers?.mode ?? route.mode;
   const modeLabel = MODE_LABEL[mode as ProviderMode] ?? mode;
-  if (!route.usable) return t("Sem provedor · {0}", { 0: modeLabel });
+  if (!route.usable) return t("Sem serviço de IA · {0}", { 0: modeLabel });
   // Groq is named by its BRAND and the others by their MODEL, which looks
   // inconsistent and is not. Groq's ids are vendor-prefixed paths
   // ("openai/gpt-oss-20b"), so the prettified model reads worse than the one
@@ -310,7 +310,7 @@ export default function AiModeMenu({
       {cloudKeys.length > 1 && (
         <>
           <div className="popover__sep" role="separator" />
-          <p className="popover__label">{t("Provedor cloud")}</p>
+          <p className="popover__label">{t("Serviço de IA na nuvem")}</p>
           {cloudKeys.map((key) => (
             <MenuItem
               key={key}

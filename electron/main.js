@@ -241,7 +241,7 @@ function findPython() {
   // be on PATH: that is not a self-contained application, and pretending
   // otherwise is how a broken install reaches a user.
   throw new Error(
-    'O runtime Python do Nano não foi encontrado em runtime\\python. ' +
+    'O runtime Python do NANO não foi encontrado em runtime\\python. ' +
     'Esta instalação está incompleta.'
   );
 }
@@ -323,7 +323,7 @@ async function startBackend() {
   frontendReady = false;
   const python = findPython();
   if (!fs.existsSync(MAIN_PY)) {
-    throw new Error(`O core do Nano não foi encontrado em ${MAIN_PY}.`);
+    throw new Error(`O core do NANO não foi encontrado em ${MAIN_PY}.`);
   }
   const port = await getFreePort();
 
@@ -341,9 +341,9 @@ async function startBackend() {
       mainWindow.show();
       dialog.showMessageBox(mainWindow, {
         type: 'error',
-        title: 'Nano — o motor parou',
-        message: 'O motor do Nano terminou inesperadamente.',
-        detail: `Código ${code}. Usa "Reiniciar o Nano" no menu do tabuleiro para o voltar a arrancar.`,
+        title: 'NANO — o motor parou',
+        message: 'O motor do NANO terminou inesperadamente.',
+        detail: `Código ${code}. Usa "Reiniciar o NANO" no menu do tabuleiro para o voltar a arrancar.`,
         buttons: ['OK'],
       }).catch(() => {});
     }
@@ -546,7 +546,7 @@ function createMainWindow(port) {
     backgroundColor: '#181818',
     icon: appIcon(),
     show: false,
-    title: 'Nano',
+    title: 'NANO',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -632,9 +632,9 @@ function attachMainWindow(port) {
     showStartupScreen(window, 'error', code);
     if (!startedHidden && !window.isDestroyed()) window.show();
     const answer = await dialog.showMessageBox(window, {
-      type: 'error', title: 'Nano — interface indisponível',
-      message: 'Não foi possível abrir a interface do Nano.',
-      detail: `Código: ${code}. Podes tentar novamente ou sair e reabrir o Nano. ` +
+      type: 'error', title: 'NANO — interface indisponível',
+      message: 'Não foi possível abrir a interface do NANO.',
+      detail: `Código: ${code}. Podes tentar novamente ou sair e reabrir o NANO. ` +
         'Se continuar, reinstala a mesma versão. Os teus dados são preservados. ' +
         'O relatório local logs/startup-diagnostics.json contém apenas dados técnicos.',
       buttons: ['Tentar novamente', 'Sair'], defaultId: 0, cancelId: 1,
@@ -843,8 +843,8 @@ function notifyHiddenToTrayOnce() {
   hiddenNoticeShown = true;
   try {
     tray.displayBalloon({
-      title: 'O Nano continua a correr',
-      content: `A janela foi fechada, mas o Nano continua no tabuleiro. Usa ${humanAccelerator()} para falar com ele.`,
+      title: 'O NANO continua a correr',
+      content: `A janela foi fechada, mas o NANO continua no tabuleiro. Usa ${humanAccelerator()} para falar com ele.`,
       icon: fs.existsSync(ICON_PATH) ? ICON_PATH : undefined,
     });
   } catch (_) {
@@ -1439,7 +1439,7 @@ function trayImage() {
 function createTray() {
   try {
     tray = new Tray(trayImage());
-    tray.setToolTip('Nano');
+    tray.setToolTip('NANO');
     tray.on('click', () => {
       if (mainWindow && mainWindow.isVisible() && mainWindow.isFocused()) mainWindow.hide();
       else showMainWindow();
@@ -1602,12 +1602,12 @@ async function restartNano() {
     const port = await startBackend();
     replaceMainWindow(port);
     registerShortcut();
-    log('O motor do Nano foi reiniciado.');
+    log('O motor do NANO foi reiniciado.');
   } catch (err) {
     recordFailure('backend_start_failed');
     await stopBackend();
-    dialog.showErrorBox('Nano — falha ao reiniciar',
-      'Código: backend_start_failed. Sai do Nano e volta a abrir. Se continuar, verifica o espaço livre e a pasta de dados indicada em Sobre, ou reinstala a mesma versão.');
+    dialog.showErrorBox('NANO — falha ao reiniciar',
+      'Código: backend_start_failed. Sai do NANO e volta a abrir. Se continuar, verifica o espaço livre e a pasta de dados indicada em Sobre, ou reinstala a mesma versão.');
   } finally {
     restarting = false;
   }
@@ -1767,9 +1767,9 @@ if (!gotLock) {
         // Two backends would mean two microphone owners, so we refuse rather
         // than produce a broken second Nano.
         dialog.showErrorBox(
-          'Nano já está a correr',
-          'Já existe um motor do Nano em execução (provavelmente iniciado pelo NANO.bat).\n\n' +
-          'Fecha essa janela e volta a abrir o Nano Desktop.',
+          'NANO já está a correr',
+          'Já existe um motor do NANO em execução (provavelmente iniciado pelo NANO.bat).\n\n' +
+          'Fecha essa janela e volta a abrir o NANO Desktop.',
         );
         isQuitting = true;
         app.quit();
@@ -1789,15 +1789,15 @@ if (!gotLock) {
       syncPeekWatcher();
       renderIsland();
       startUpdater();
-      log(`Nano Desktop pronto em http://127.0.0.1:${port}`);
+      log(`NANO Desktop pronto em http://127.0.0.1:${port}`);
     } catch (err) {
       recordFailure('backend_start_failed');
       log('Erro fatal no arranque: backend_start_failed', err && err.message ? `(${err.message})` : '');
       showStartupScreen(mainWindow, 'error', 'backend_start_failed');
       dialog.showErrorBox(
-        'Nano — não foi possível arrancar',
+        'NANO — não foi possível arrancar',
         'Código: backend_start_failed. O motor ou a interface não ficaram prontos.\n\n' +
-        'Fecha outras instâncias do Nano e tenta novamente. Verifica o espaço livre e as permissões ' +
+        'Fecha outras instâncias do NANO e tenta novamente. Verifica o espaço livre e as permissões ' +
         'da pasta %LOCALAPPDATA%\\NanoAssistant. Se continuar, reinstala a mesma versão; os dados são preservados.\n\n' +
         'Podes partilhar logs/startup-diagnostics.json dessa pasta: contém apenas dados técnicos, sem conversas nem chaves.',
       );

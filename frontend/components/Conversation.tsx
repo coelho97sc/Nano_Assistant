@@ -106,14 +106,14 @@ const REASON_TEXT: Record<string, string> = {
   rate_limit: t("limite temporário atingido"),
   timeout: t("demorou demasiado a responder"),
   unavailable: t("não foi possível contactar"),
-  provider_error: t("o serviço do provedor falhou"),
+  provider_error: t("o serviço de IA falhou"),
   auth: t("a chave de API foi recusada"),
   bad_request: t("o pedido foi recusado"),
   model_unavailable: t("o modelo não está disponível nesta conta"),
   cooldown: t("em pausa após uma falha recente"),
   setup_required: t("falta configurar a chave ou o modelo"),
   cancelled: t("o pedido foi cancelado"),
-  no_cloud_available: t("nenhum provedor cloud estava disponível"),
+  no_cloud_available: t("nenhum serviço de IA na nuvem estava disponível"),
   cloud_mode: t("modo Cloud: sem recurso ao modelo local"),
   partial_answer: t("a resposta foi interrompida a meio"),
   routing_bug: t("erro de encaminhamento interno"),
@@ -531,7 +531,7 @@ const TOOL_ICON: Record<ToolEvent["state"], string> = {
 function ToolCard({ event }: { event: ToolEvent }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className={`tool-card tool-card--${event.state}`}>
+    <div className={`tool-card tool-card--${event.state}`} data-tool={event.name}>
       <div className="tool-card__head">
         <span className="tool-card__icon" aria-hidden="true">{TOOL_ICON[event.state]}</span>
         <span className="tool-card__title">
@@ -642,7 +642,7 @@ function TechnicalDetails({ meta, id }: { meta: ResponseMeta; id: string }) {
 
   const attempts = meta.provider_attempts ?? [];
   // Only worth drawing when the turn actually crossed a provider. One hop is
-  // already stated by "Provedor" above it, and repeating it as a chain would be
+  // already stated by "Serviço de IA" above it, and repeating it as a chain would be
   // a diagram of nothing.
   const crossed = attempts.length > 1;
   const reason = reasonText(meta.fallback_reason);
@@ -671,7 +671,7 @@ function TechnicalDetails({ meta, id }: { meta: ResponseMeta; id: string }) {
 
       <div id={panelId} className="msg__meta-panel" hidden={!open}>
         <dl className="kv">
-          <dt>{t("Provedor")}</dt>
+          <dt>{t("Serviço de IA")}</dt>
           <dd>
             {providerName(meta.provider)}
             {surprising ? t(" · fallback") : ""}
@@ -715,7 +715,7 @@ function TechnicalDetails({ meta, id }: { meta: ResponseMeta; id: string }) {
         </dl>
 
         {crossed && (
-          <ol className="meta-chain" aria-label={t("Provedores tentados nesta resposta")}>
+          <ol className="meta-chain" aria-label={t("Serviços de IA tentados nesta resposta")}>
             {attempts.map((attempt, index) => (
               <li key={`${attempt.provider}-${index}`}
                   className={`meta-chain__step${attempt.outcome === "ok" ? " is-ok" : ""}`}>

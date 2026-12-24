@@ -43,7 +43,7 @@ const ERROR_LABEL = Object.freeze({
   // all, which is a device problem, not a quiet room.
   no_audio:              'Sem áudio do microfone',
   no_usable_command:     'Não percebi',
-  voice_turn_in_progress:'O Nano já está ocupado',
+  voice_turn_in_progress:'O NANO já está ocupado',
 });
 
 const GENERIC_ERROR = 'Não consegui responder';
@@ -116,7 +116,7 @@ function busyView(payload) {
   return {
     visible: true,
     state: 'busy',
-    label: 'O Nano já está ocupado',
+    label: 'O NANO já está ocupado',
     detail: active ? `turno de ${active}` : '',
     hideAfterMs: HIDE_DELAY.busy,
   };
@@ -126,7 +126,7 @@ function busyView(payload) {
 function unavailableView(reason) {
   return {
     visible: true, state: 'error',
-    label: reason === 'not_ready' ? 'O Nano ainda está a arrancar' : GENERIC_ERROR,
+    label: reason === 'not_ready' ? 'O NANO ainda está a arrancar' : GENERIC_ERROR,
     hideAfterMs: HIDE_DELAY.error,
   };
 }
