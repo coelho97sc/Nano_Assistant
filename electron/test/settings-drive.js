@@ -718,12 +718,18 @@ app.whenReady().then(async () => {
   // the sidebar is icons only until it is opened as a drawer.
   const settingsRow = () => document.querySelector('.rail__footer .rail-nav__label');
   if (!settingsRow()) {
+    // This window never paints, so the width transition of the sidebar does
+    // not advance on its own: without this the drawer is measured while still
+    // 60px wide, which says nothing about what a person sees.
+    const rail = document.querySelector('.rail');
+    if (rail) rail.style.transition = 'none';
     (document.querySelector('.rail__toggle') || document.querySelector('.topbar__menu'))?.click();
     await sleep(400);
   }
   const settingsLabel = settingsRow();
   return {
-    settings: settingsLabel && { client: settingsLabel.clientWidth, scroll: settingsLabel.scrollWidth },
+    settings: settingsLabel && { client: settingsLabel.clientWidth, scroll: settingsLabel.scrollWidth,
+      rail: document.querySelector('.rail').getBoundingClientRect().width },
     ok: withinViewport && rect.width > 100 && rect.height > 50 && navLabels.length === 6,
     withinViewport, width: rect.width, height: rect.height,
     viewport: { w: window.innerWidth, h: window.innerHeight },
@@ -742,7 +748,7 @@ app.whenReady().then(async () => {
     const label = outcome && outcome.settings;
     viewportSteps.push({
       label: `the Settings label is not cut at ${viewport.name}`,
-      pass: !!label && label.client > 0 && label.scroll <= label.client,
+      pass: !!label && label.rail > 150 && label.client > 0 && label.scroll <= label.client,
       detail: JSON.stringify(label),
     });
   }
