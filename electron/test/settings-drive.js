@@ -718,13 +718,14 @@ app.whenReady().then(async () => {
   // the sidebar is icons only until it is opened as a drawer.
   const settingsRow = () => document.querySelector('.rail__footer .rail-nav__label');
   if (!settingsRow()) {
-    // This window never paints, so the width transition of the sidebar does
-    // not advance on its own: without this the drawer is measured while still
-    // 60px wide, which says nothing about what a person sees.
-    const rail = document.querySelector('.rail');
-    if (rail) rail.style.transition = 'none';
     (document.querySelector('.rail__toggle') || document.querySelector('.topbar__menu'))?.click();
     await sleep(400);
+    // This window never paints, so CSS transitions do not advance on their
+    // own: the drawer was measured half open (60px wide, or with the icon
+    // column's padding where reduced motion is on, as on GitHub's Windows).
+    // A person's window paints and they end at once.
+    // Transitions only: a looping animation cannot be finished.
+    document.getAnimations().filter((a) => a instanceof CSSTransition).forEach((a) => a.finish());
   }
   const settingsLabel = settingsRow();
   return {
