@@ -117,6 +117,9 @@ const steps = [];
 const ok = (label, pass, detail = '') => steps.push({
   label, pass: Boolean(pass), detail: typeof detail === 'string' ? detail : JSON.stringify(detail),
 });
+/** A value written into page code: JSON, with nothing left that ends a script or a line. */
+const literal = (value) => JSON.stringify(value).replace(/[<>\u2028\u2029]/g,
+  (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
 const same = (a, b, slack = 0.5) => Boolean(a && b) && ['x', 'y', 'width', 'height'].every((key) => Math.abs(a[key] - b[key]) <= slack);
 
 app.disableHardwareAcceleration();
@@ -167,7 +170,7 @@ app.whenReady().then(async () => {
       return Boolean(face);`);
     if (!ready) throw new Error(`the home screen did not appear for ${query}`);
   };
-  const say = (name, ...args) => run(win, `window.__nanoHandlers[${JSON.stringify(name)}](...${JSON.stringify(args)}); await sleep(250);`);
+  const say = (name, ...args) => run(win, `window.__nanoHandlers[${literal(name)}](...${literal(args)}); await sleep(250);`);
   const answer = `[...document.querySelectorAll('.msg--assistant')].at(-1)`;
   const openVoice = () => run(win, `
     (await waitFor(() => q('button[aria-label^="Modo de voz"]')))?.click();
