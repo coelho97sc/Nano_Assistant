@@ -229,6 +229,7 @@ app.whenReady().then(async () => {
       timestamp: '2026-08-31T10:00:01Z', meta: FALLBACK_META },
   ];
 
+  let ROUTE = {};                       // what a step changes in the live route
   const providersPayload = () => ({
     mode: 'AUTO', modes: ['AUTO', 'CLOUD', 'LOCAL'],
     preferredCloud: 'google', cloudProviders: ['google', 'groq'],
@@ -252,9 +253,10 @@ app.whenReady().then(async () => {
        That disagreement is the product behaviour under test, not a fixture
        mistake: the selector expresses a preference for the NEXT turn. */
     route: { provider: 'google', model: 'gemini-stub-fast', usable: true, fallback: false,
-             mode: 'AUTO', alternatives: ['groq'], reason: 'Google disponível.' },
+             mode: 'AUTO', alternatives: ['groq'], reason: 'Google disponível.', ...ROUTE },
   });
 
+  let SEND_ACK = { ok: true, accepted: true };
   const RESPONSES = {
     get_providers: () => providersPayload(),
     list_conversations: () => ({ ok: true, conversations: THREADS, activeId: ACTIVE }),
@@ -297,7 +299,8 @@ app.whenReady().then(async () => {
     get_command_center_state: () => ({ activities: [], tasks: [], counts: {} }),
     /* send_message returns immediately; the ANSWER arrives through the exposed
        callbacks, exactly as the real backend delivers it. */
-    send_message: () => ({ ok: true }),
+    send_message: () => SEND_ACK,
+    retry_last_turn: () => ({ ok: true, accepted: true }),
     read_aloud: (id) => ({ ok: true, id }),
     stop_voice: () => ({ ok: true }),
   };
@@ -519,7 +522,7 @@ app.whenReady().then(async () => {
         fail('m3', { code: 'provider_unavailable', detail: 'sem ligação' });
         await sleep(500);
         ok('an error written in the conversation is not repeated in a toast',
-           qa('.toast').every((el) => !/Erro ao responder/.test(el.textContent)),
+           qa('.toast').every((el) => !/Não foi possível responder/.test(el.textContent)),
            qa('.toast').map((el) => el.textContent.trim()).join(' | '));
         ok('a pending turn shows an indicator before it fails',
            spinningBefore === 1, 'indicators=' + spinningBefore);
@@ -592,7 +595,7 @@ app.whenReady().then(async () => {
         fail('m5', { code: 'provider_unavailable', detail: 'sem ligação' });
         await sleep(350);
         ok('an error in a conversation that is out of sight still raises a toast',
-           qa('.toast').some((el) => /Erro ao responder/.test(el.textContent)),
+           qa('.toast').some((el) => /Não foi possível responder/.test(el.textContent)),
            qa('.toast').map((el) => el.textContent.trim()).join(' | ') || 'no toast');
         end('m5', { msg_id: 'm5', text: 'x', ok: false, status: [] });
         qa('.rail-nav__item').find((el) => /Chat/.test(el.textContent))?.click();
@@ -611,12 +614,191 @@ app.whenReady().then(async () => {
         fail('m6', { code: 'provider_unavailable', detail: 'sem ligação' });
         await sleep(350);
         ok('a half-written answer that fails under the voice mode still raises a toast',
-           qa('.toast').some((el) => !earlier.has(el) && /Erro ao responder/.test(el.textContent)),
+           qa('.toast').some((el) => !earlier.has(el) && /Não foi possível responder/.test(el.textContent)),
            qa('.toast').map((el) => el.textContent.trim()).join(' | ') || 'no toast');
         end('m6', { msg_id: 'm6', text: 'x', ok: false, status: [] });
         q('.voice-mode__close')?.click();
         await sleep(600);
       }
+
+      /* ---- how each action really ended --------------------------------
+         Every card used to turn into a tick when the answer ended, over an
+         action the person had refused or that had failed. on_stream_end now
+         carries a word per action (core/response_meta.ACTION_ENDINGS). */
+      const cards = () => [...(qa('.msg--assistant').slice(-1)[0]?.querySelectorAll('.tool-card') || [])]
+        .map((el) => ({
+          name: el.querySelector('.tool-card__title')?.textContent?.trim() || '',
+          says: el.querySelector('.tool-card__ending')?.textContent?.trim() || '',
+          icon: el.querySelector('.tool-card__icon')?.innerHTML || '',
+          tick: /✓|M20 6 9 17/.test(el.querySelector('.tool-card__icon')?.innerHTML || ''),
+          hiddenIcon: el.querySelector('.tool-card__icon')?.getAttribute('aria-hidden') === 'true',
+        }));
+      const card = (name) => cards().filter((c) => c.name === name);
+      const told = () => cards().map((c) => c.name + '=' + (c.says || '(nothing)') + (c.tick ? ' ✓' : '')).join(' | ');
+
+      start('m7', 'faz sete coisas');
+      await sleep(200);
+      status('m7', '⚙️ pc_volume_get, pc_app_launch, pc_window_close, pc_file_create_text...');
+      /* NANO speaks first in the middle of the turn: the next step belongs to
+         the turn, not to whatever is last on the screen. */
+      exposed['on_proactive_notice']?.({ title: 'Agenda', text: 'Tens uma reunião daqui a pouco.' });
+      await sleep(200);
+      status('m7', '⚙️ pc_session_lock, pc_window_focus, pc_storage_info, pc_clipboard_read...');
+      status('m7', '⚙️ 1/2 · Abrir o Bloco de notas...');
+      await sleep(250);
+      const strays = qa('.msg--assistant').slice(-1)[0]?.querySelectorAll('.tool-card').length;
+      ok('a step of a running turn never lands on a message NANO said meanwhile', strays === 0,
+         strays + ' card(s) on the notice');
+      end('m7', { msg_id: 'm7', text: 'Fiz o que pude.', ok: true, status: [], meta: {}, actions: [
+        { name: 'pc_volume_get', ending: 'ok' }, { name: 'pc_app_launch', ending: 'failed' },
+        { name: 'pc_app_launch', ending: 'ok' }, { name: 'pc_window_close', ending: 'refused' },
+        { name: 'pc_file_create_text', ending: 'blocked' }, { name: 'pc_session_lock', ending: 'cancelled' },
+        { name: 'pc_window_focus', ending: 'choice' }, { name: 'pc_clipboard_read', ending: 'uma-palavra-nova' },
+      ] });
+      await sleep(400);
+      const turnCards = () => { const at = qa('.msg--assistant').slice(-2)[0]; return at ? [...at.querySelectorAll('.tool-card')] : []; };
+      const read = turnCards().map((el) => ({
+        name: el.querySelector('.tool-card__title')?.textContent?.trim() || '',
+        says: el.querySelector('.tool-card__ending')?.textContent?.trim() || '',
+        icon: el.querySelector('.tool-card__icon')?.innerHTML || '',
+        tick: /✓|M20 6 9 17/.test(el.querySelector('.tool-card__icon')?.innerHTML || ''),
+        quiet: el.querySelector('.tool-card__icon')?.getAttribute('aria-hidden') === 'true',
+      }));
+      const all = read.map((c) => c.name + '=' + (c.says || '(nothing)') + (c.tick ? ' ✓' : '')).join(' | ');
+      const says = (name) => read.filter((c) => c.name === name).map((c) => c.says).join('+');
+      ok('an action that worked says so', says('Ver o volume') === 'Concluída', all);
+      ok('an action the person refused says "Recusada"', says('Fechar uma janela') === 'Recusada', all);
+      ok('an action NANO never does says it was blocked', says('Criar um ficheiro de texto') === 'Bloqueada por segurança', all);
+      ok('an action nobody approved in time, or that was stopped, says "Cancelada"', says('Bloquear o computador') === 'Cancelada', all);
+      ok('an ambiguous target is not announced as a failure or as done', says('Trazer uma janela para a frente') === 'Faltou escolher', all);
+      ok('an action that ran twice does not hide the time it failed',
+         says('Abrir uma aplicação') === 'Falhou+Concluída', all);
+      ok('an action the engine said nothing about is not shown as done',
+         says('Ver o espaço em disco') === 'Sem confirmação do resultado', all);
+      ok('a word this window does not know is not shown as done either',
+         says('Ler a área de transferência') === 'Sem confirmação do resultado', all);
+      ok('only what worked has a tick', read.length === 9
+         && read.every((c) => c.tick === (c.says === 'Concluída')), all);
+      ok('every ending differs by icon and by words, never by colour alone', (() => {
+        const words = new Set(read.map((c) => c.says));
+        return words.size === 7 && !words.has('')
+          && new Set(read.map((c) => c.icon)).size === 7 && read.every((c) => c.quiet);
+      })(), all);
+      ok('a step of a plan is not turned into an action of its own',
+         !read.some((c) => /1\/2|Bloco de notas/.test(c.name)), all);
+
+      /* An answer that breaks half way: what ran is still told, and what was
+         already written stays. */
+      start('m8', 'parte a meio');
+      status('m8', '⚙️ pc_volume_get, pc_app_launch...');
+      chunk('m8', 'O volume está a 40. ');
+      await sleep(250);
+      fail('m8', { code: 'processing_error', detail: 'Ocorreu um erro ao processar o teu pedido.' });
+      await sleep(250);
+      ok('when the answer breaks, no action is left running or ticked',
+         cards().length === 2 && cards().every((c) => c.says === 'Sem confirmação do resultado' && !c.tick), told());
+      end('m8', { msg_id: 'm8', text: 'Ocorreu um erro ao processar o teu pedido.', ok: false, error: 'processing_error',
+                  actions: [{ name: 'pc_volume_get', ending: 'ok' }] });
+      await sleep(300);
+      ok('what did run before the answer broke is still told',
+         card('Ver o volume')[0]?.says === 'Concluída'
+         && card('Abrir uma aplicação')[0]?.says === 'Sem confirmação do resultado', told());
+
+      /* ---- one error, said once, with one thing to do ------------------- */
+      const lastTurn = () => qa('.msg--assistant').slice(-1)[0];
+      const lastText = () => (lastTurn()?.textContent || '').replace(/\s+/g, ' ');
+      const visible = (el) => !!el && el.offsetParent !== null && Number(getComputedStyle(el).opacity) > 0;
+      const offers = () => qa('.chat button').filter((b) => visible(b)
+        && /tentar|recarregar|configurar/i.test((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')))
+        .map((b) => (b.textContent || '').trim() || '[' + b.getAttribute('aria-label') + ']');
+      ok('a half-written answer that breaks keeps what was already written',
+         /O volume está a 40/.test(lastText()) && /Não foi possível responder/.test(lastText()), lastText());
+      ok('the error is said once', (q('.conversation')?.textContent || '').split('Ocorreu um erro ao processar').length === 2
+         && qa('.toast').every((el) => !/Ocorreu um erro/.test(el.textContent)), lastText());
+      ok('a failed answer offers one thing to do, in words', offers().join('|') === 'Tentar de novo', offers().join(' | '));
+      const wide = lastTurn();
+      const paint = wide ? getComputedStyle(wide) : null;
+      const box = lastTurn()?.querySelector('.turn-failure')?.getBoundingClientRect();
+      const column = qa('.msg--user').slice(-1)[0]?.getBoundingClientRect();
+      ok('the error stays inside the reading column, with no band across the window',
+         !!box && !!column && box.left >= column.left - 1 && box.right <= column.right + 1
+           && paint.boxShadow === 'none' && paint.backgroundColor === 'rgba(0, 0, 0, 0)',
+         JSON.stringify({ left: box?.left, right: box?.right, column: [column?.left, column?.right],
+                          shadow: paint?.boxShadow, background: paint?.backgroundColor }));
+      const asked = report.calls.filter((c) => c.name === 'retry_last_turn').length;
+      const again = qa('.turn-failure button')[0];
+      again?.focus();
+      ok('the way out of an error is reached with the keyboard', !!again && document.activeElement === again);
+      again?.click();
+      await sleep(300);
+      ok('pressing it asks the same question again',
+         report.calls.filter((c) => c.name === 'retry_last_turn').length === asked + 1
+         && !/Não foi possível responder/.test(lastText()), lastText());
+      const retried = report.calls.filter((c) => c.name === 'retry_last_turn').slice(-1)[0]?.args?.[1];
+      end(retried, { msg_id: retried, text: 'O volume está a 40.', ok: true, status: [], meta: {} });
+      await sleep(250);
+
+      start('m9', 'falha sem explicação');
+      await sleep(200);
+      fail('m9', { code: 'provider_unavailable' });
+      end('m9', { msg_id: 'm9', ok: false, error: 'processing_error' });
+      await sleep(300);
+      ok('an internal code is never what the person reads',
+         /Não foi possível responder/.test(lastText()) && !/provider_unavailable|processing_error/.test(lastText()), lastText());
+
+      const typeAndSend = async (text) => {
+        const field = q('.composer__textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(150);
+        q('.composer__send')?.click();
+        await sleep(350);
+      };
+      SEND_ACK = { ok: false, accepted: false, error: 'dispatch_failed' };
+      await typeAndSend('uma pergunta recusada');
+      ok('a message NANO did not take says so, without a code, and can be sent again',
+         /A mensagem não foi aceite/.test(lastText()) && !/dispatch_failed/.test(lastText())
+         && offers().join('|') === 'Tentar de novo', lastText() + ' :: ' + offers().join(' | '));
+      SEND_ACK = null;
+      await typeAndSend('uma pergunta com o motor desligado');
+      ok('with the engine gone, the one thing to do is to reload',
+         /Sem resposta do motor do NANO/.test(lastText()) && offers().join('|') === 'Recarregar',
+         lastText() + ' :: ' + offers().join(' | '));
+      SEND_ACK = { ok: true, accepted: true };
+
+      /* The provider's sentence already has the seconds of the moment it was
+         sent; beside a countdown they stop agreeing within a second. */
+      start('m10', 'outro 429');
+      limited('m10', { provider: 'groq', wait_seconds: 30,
+                       message: 'Limite temporário do Groq atingido. Disponível novamente em ~30 s.' });
+      end('m10', { msg_id: 'm10', text: 'O limite temporário do Groq foi atingido.', ok: true, status: [],
+                   meta: { unanswered: true }, rate_limit: { provider: 'groq', wait_seconds: 30 } });
+      await sleep(300);
+      const banner = (q('.rate-limit')?.textContent || '').replace(/\s+/g, ' ');
+      ok('the rate limit says its wait once', (banner.match(/~\s*\d+\s*s/g) || []).length === 1, banner);
+
+      /* No AI service at all: the way out is Settings, offered once. */
+      ROUTE = { provider: null, usable: false };
+      ok('without an AI service the chat offers to set one up',
+         !!await waitFor(() => q('.setup-notice'), 14000), '');
+      start('m11', 'sem serviço de IA');
+      await sleep(150);
+      fail('m11', { code: 'processing_error', detail: 'Ocorreu um erro ao processar o teu pedido.' });
+      end('m11', { msg_id: 'm11', text: 'Ocorreu um erro ao processar o teu pedido.', ok: false, error: 'processing_error' });
+      await sleep(350);
+      ok('an error for want of an AI service leads to Settings, and only there',
+         offers().join('|') === 'Configurar IA' && /Configura um serviço de IA/.test(lastText())
+         && !!lastTurn()?.querySelector('.turn-failure button') && !q('.setup-notice'),
+         lastText() + ' :: ' + offers().join(' | '));
+      lastTurn()?.querySelector('.turn-failure button')?.click();
+      ok('and it opens the AI settings',
+         !!await waitFor(() => !q('.conversation') && /Definições/.test(q('.topbar')?.textContent || '')),
+         (q('.topbar')?.textContent || '').slice(0, 80));
+      ROUTE = {};
+      qa('.rail-nav__item').find((el) => /Chat/.test(el.textContent))?.click();
+      await waitFor(() => q('.conversation'));
+      ok('once a service answers, the same error offers to try again',
+         !!await waitFor(() => offers().join('|') === 'Tentar de novo', 14000), offers().join(' | '));
     } else {
       ok('another conversation is available to switch to', false,
          'rows=' + qa('.chat-item-row').length + ' answering=' + answeringInA);

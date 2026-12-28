@@ -1072,16 +1072,24 @@ kbd {
    Chatbot UI's rows: every turn has a header with an avatar and a name, and
    both sides share one left-aligned reading column. Every turn sits on the
    same page background -- the avatar and the name tell the sides apart, not
-   a colour. Only a failed turn gets a band (danger-soft), painted full width
-   with a spread box-shadow and clipped to the row's own height, so the
-   reading column itself never widens. */
+   a colour. A failed turn is no exception: its reason is a quiet card inside
+   the column (.turn-failure). */
 .msg { position: relative; padding: 18px 0 20px; min-width: 0; }
 .msg { animation: nano-enter var(--motion-base) var(--motion-ease) both; }
-.msg--error {
-  background: var(--danger-soft);
-  box-shadow: 0 0 0 100vmax var(--danger-soft);
-  clip-path: inset(0 -100vmax);
+
+/* Why there is no answer. The danger colour is on the icon only: the words and
+   the one button are read like the rest of the conversation. */
+.turn-failure {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); min-width: 0;
+  border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+  background: var(--surface-raised);
 }
+.msg__body + .turn-failure { margin-top: var(--sp-3); }
+.turn-failure__icon { flex: none; display: grid; color: var(--danger); }
+.turn-failure__words { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.turn-failure__title { font-size: var(--fs-base); font-weight: 600; color: var(--text); }
+.turn-failure__detail { font-size: var(--fs-sm); line-height: 1.5; color: var(--text-secondary); }
 
 .msg__head { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 30px; margin-bottom: 6px; }
 .msg__avatar { flex: none; width: 24px; height: 24px; }
@@ -1257,14 +1265,18 @@ kbd {
 .tool-card__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-card__toggle { flex: none; font-size: var(--fs-xs); color: var(--text-dim); }
 .tool-card__toggle:hover { color: var(--text); }
+/* How it ended, in words, at the end of the row. Success stays quiet; what
+   needs a second look carries its colour in the words as well as the icon. */
+.tool-card__ending { flex: none; font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
+.tool-card__icon { color: var(--text-muted); }
 .tool-card--ok .tool-card__icon { color: var(--st-ready); }
 /* A running tool is tinted; a finished one is not. Colour alone never
    carries it — the icon and the label change too. */
 .tool-card--running { background: var(--information-soft); border-color: var(--information); }
 .tool-card--running .tool-card__icon { color: var(--information); }
-.tool-card--error .tool-card__icon { color: var(--st-error); }
-.tool-card--approval { border-color: var(--warning); }
-.tool-card--approval .tool-card__icon { color: var(--st-approval); }
+.tool-card--failed :is(.tool-card__icon, .tool-card__ending) { color: var(--st-error); }
+.tool-card--refused :is(.tool-card__icon, .tool-card__ending),
+.tool-card--blocked :is(.tool-card__icon, .tool-card__ending) { color: var(--warning); }
 .tool-card__details {
   border-top: 1px solid var(--border); padding: var(--sp-3);
   background: var(--bg-sunken); font-family: var(--font-mono);

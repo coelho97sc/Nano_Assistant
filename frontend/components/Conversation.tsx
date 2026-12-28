@@ -11,20 +11,26 @@
  *    wants it. Raw JSON is never dumped inline.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Icon from "./Icon";
+import Icon, { type IconName } from "./Icon";
 import NanoFace from "./NanoFace";
 import { Button, formatTime } from "./ui";
 import { BRAND_NAME } from "../lib/brand";
 import { call } from "../lib/backend";
 import { t } from "../lib/i18n";
+import { toolName } from "../lib/toolNames";
 import {
   ACCEPT, MAX_FILES, formatSize, readAttachment,
   type AttachmentSummary, type PendingFile,
 } from "../lib/attachments";
 
+/** How an action ended. The first six are the engine's own words
+ *  (core/response_meta.ACTION_ENDINGS); "unknown" is this window's, for an
+ *  action whose ending never arrived. It is never taken for success. */
+export type ToolEnding = "ok" | "failed" | "refused" | "blocked" | "cancelled" | "choice" | "unknown";
+
 export type ToolEvent = {
   name: string;
-  state: "running" | "ok" | "error" | "approval";
+  state: "running" | ToolEnding;
   summary?: string;
   detail?: string;
 };
@@ -152,6 +158,9 @@ export interface Message {
   streaming?: boolean;
   tools?: ToolEvent[];
   error?: boolean;
+  /** Why this turn has no answer. Apart from `content`, so that what NANO had
+   *  already written stays where it was. */
+  failure?: Failure;
   meta?: ResponseMeta;
   /** A spoken turn whose words say why there is no answer (typed ones carry
    *  the same fact in `meta`). See wentWrong. */
@@ -167,6 +176,21 @@ export interface Message {
    *  need. The offer is only a label; accepting asks the backend for the
    *  sentence to send, so a button never acts by itself. */
   notice?: NoticeInfo;
+}
+
+/** Words for the person, never a code: a title and one sentence. */
+export type Failure = {
+  title: string;
+  detail: string;
+  /** The engine is gone: asking again cannot work until the window reloads. */
+  reload?: boolean;
+};
+
+/** Everything a turn says, its reason for having no answer included: what
+ *  "copy the conversation" and the voice mode read. */
+export function turnWords(message: Message): string {
+  const why = message.failure ? `${message.failure.title}. ${message.failure.detail}` : "";
+  return [message.content, why].filter((part) => part.trim()).join("\n\n");
 }
 
 export type NoticeInfo = { id: string; kind: string; offer?: string; mutable?: boolean };
@@ -524,19 +548,55 @@ function Markdown({ text }: { text: string }) {
 
 /* ── Tool activity ────────────────────────────────────────────────────── */
 
-const TOOL_ICON: Record<ToolEvent["state"], string> = {
-  running: "◌", ok: "✓", error: "✕", approval: "⛨",
+/** One icon and one phrase per ending: the colour only repeats them. */
+const ENDING: Record<ToolEnding, { icon: IconName; says: string }> = {
+  ok: { icon: "check", says: t("Concluída") },
+  failed: { icon: "close", says: t("Falhou") },
+  refused: { icon: "ban", says: t("Recusada") },
+  blocked: { icon: "shield", says: t("Bloqueada por segurança") },
+  cancelled: { icon: "minusCircle", says: t("Cancelada") },
+  choice: { icon: "list", says: t("Faltou escolher") },
+  unknown: { icon: "help", says: t("Sem confirmação do resultado") },
 };
+
+/**
+ * The turn is over: each card takes the ending the engine reported for it.
+ *
+ * `actions` is `on_stream_end`'s list, one entry per call, in order. One card
+ * can stand for several calls of the same action, so it becomes one card per
+ * DIFFERENT ending: an application that opened on the second attempt still
+ * shows the attempt that failed. A word this window does not know, or an
+ * action the engine said nothing about, is "unknown" -- never a tick.
+ */
+export function settleTools(tools: ToolEvent[] | undefined, actions?: unknown): ToolEvent[] {
+  const told: { name?: unknown; ending?: unknown }[] = Array.isArray(actions) ? actions : [];
+  return (tools ?? []).flatMap((tool) => {
+    if (tool.state !== "running" && tool.state !== "unknown") return [tool];
+    const endings = new Set<ToolEnding>();
+    for (const action of told) {
+      const word = String(action?.ending ?? "");
+      if (action?.name === tool.name && Object.prototype.hasOwnProperty.call(ENDING, word)) {
+        endings.add(word as ToolEnding);
+      }
+    }
+    if (!endings.size) endings.add("unknown");
+    return [...endings].map((state) => ({ ...tool, state, summary: toolName(tool.name) }));
+  });
+}
 
 function ToolCard({ event }: { event: ToolEvent }) {
   const [open, setOpen] = useState(false);
+  const ending = event.state === "running" ? null : ENDING[event.state];
   return (
     <div className={`tool-card tool-card--${event.state}`} data-tool={event.name}>
       <div className="tool-card__head">
-        <span className="tool-card__icon" aria-hidden="true">{TOOL_ICON[event.state]}</span>
+        <span className="tool-card__icon" aria-hidden="true">
+          {ending ? <Icon name={ending.icon} size={15} strokeWidth={2} /> : "◌"}
+        </span>
         <span className="tool-card__title">
           {event.summary || event.name}
         </span>
+        {ending && <span className="tool-card__ending">{ending.says}</span>}
         {event.detail && (
           <button type="button" className="tool-card__toggle" onClick={() => setOpen((v) => !v)}
                   aria-expanded={open} aria-label={t("Detalhes técnicos")}>
@@ -545,6 +605,33 @@ function ToolCard({ event }: { event: ToolEvent }) {
         )}
       </div>
       {open && event.detail && <div className="tool-card__details">{event.detail}</div>}
+    </div>
+  );
+}
+
+/* ── A turn with no answer ─────────────────────────────────────────────── */
+
+/** The button on a turn with no answer; `why` replaces the reason when the
+ *  button would not follow from it. */
+type WayOut = { label: string; run: () => void; why?: string };
+
+/**
+ * Why there is no answer, and the one thing to do about it.
+ *
+ * It sits in the reading column like any other part of the turn. The button is
+ * only there on the last turn, where it still does something.
+ */
+function TurnFailure({ failure, action }: {
+  failure: Failure; action?: WayOut;
+}) {
+  return (
+    <div className="turn-failure">
+      <span className="turn-failure__icon" aria-hidden="true"><Icon name="alert" size={18} /></span>
+      <div className="turn-failure__words">
+        <p className="turn-failure__title">{failure.title}</p>
+        <p className="turn-failure__detail">{action?.why ?? failure.detail}</p>
+      </div>
+      {action && <Button size="sm" variant="primary" onClick={action.run}>{action.label}</Button>}
     </div>
   );
 }
@@ -859,7 +946,7 @@ function useJustDone(streaming: boolean, unfinished: boolean): boolean {
  * exchange scans as a steady rhythm of turns rather than as two columns.
  */
 function MessageBubble({
-  message, status, userName, onRetry, onEdit, onChoose, advanced = false,
+  message, status, userName, onRetry, onSetup, onEdit, onChoose, advanced = false,
 }: {
   message: Message;
   advanced?: boolean;
@@ -867,6 +954,8 @@ function MessageBubble({
   userName?: string | null;
   /** Set only on the LAST answer of the open thread, and only when idle. */
   onRetry?: () => void;
+  /** Same turn, while no AI service can answer: trying again would not help. */
+  onSetup?: () => void;
   /** Set only on the LAST question of the open thread, and only when idle. */
   onEdit?: (text: string) => void;
   /** Only passed for the latest answer: older choices are history. */
@@ -905,6 +994,12 @@ function MessageBubble({
   // The latest answer keeps its actions visible, as in every chat app; older
   // turns reveal theirs on hover and on keyboard focus.
   const pinned = Boolean(onRetry);
+  const { failure } = message;
+  const wayOut: WayOut | undefined = !failure || !onRetry ? undefined
+    : failure.reload ? { label: t("Recarregar"), run: () => window.location.reload() }
+      : onSetup ? { label: t("Configurar IA"), run: onSetup,
+                    why: t("Configura um serviço de IA na nuvem ou um modelo local para conversar.") }
+        : { label: t("Tentar de novo"), run: onRetry };
   /* The face beside NANO's name follows this turn's real state: worried when
      it failed (never a smile over an error), thinking until the first word,
      speaking while this answer is being read aloud, pleased for a moment when
@@ -915,7 +1010,7 @@ function MessageBubble({
         : justDone ? "done" : "calm";
 
   return (
-    <article className={`msg msg--${message.role}${message.error ? " msg--error" : ""}`}>
+    <article className={`msg msg--${message.role}`}>
       <header className="msg__head">
         {isUser ? (
           <span className="msg__avatar msg__avatar--user" aria-hidden="true">
@@ -951,7 +1046,7 @@ function MessageBubble({
             <Button size="sm" variant="primary" onClick={saveEdit} disabled={!draft.trim()}>{t("Enviar")}</Button>
           </div>
         </div>
-      ) : (
+      ) : failure && !text ? null : (
         <div className="msg__body">
           {isUser && message.attachments?.length ? <FileChips files={message.attachments} /> : null}
           {isUser ? text : <Markdown text={text} />}
@@ -972,6 +1067,8 @@ function MessageBubble({
           {message.streaming && text && <span className="caret" aria-hidden="true" />}
         </div>
       )}
+
+      {failure && <TurnFailure failure={failure} action={wayOut} />}
 
       {showActions && (
         <div className={`msg__actions${pinned ? " msg__actions--pinned" : ""}`}>
@@ -1008,7 +1105,7 @@ function MessageBubble({
               <Icon name="edit" size={15} />
             </button>
           )}
-          {onRetry && (
+          {onRetry && !failure && (
             <button type="button" className="msg__action" onClick={onRetry}
                     aria-label={t("Tentar de novo")} title={t("Tentar de novo")}>
               <Icon name="refresh" size={15} />
@@ -1083,7 +1180,7 @@ export function greeting(name?: string | null, now: Date = new Date()): string {
 }
 
 export function Conversation({
-  messages, status, thinking, userName, connecting = false, onRetry, onEdit, onChoose, advanced = false,
+  messages, status, thinking, userName, connecting = false, onRetry, onSetup, onEdit, onChoose, advanced = false,
   onOpenPanel, readAloud = null, onOpenConversation, onNotice,
 }: {
   messages: Message[];
@@ -1099,6 +1196,8 @@ export function Conversation({
   advanced?: boolean;
   /** Ask the last question again. Offered on the last answer only. */
   onRetry?: () => void;
+  /** Open the AI settings. Given only while no AI service can answer. */
+  onSetup?: () => void;
   /** Re-send the last question with new text. Offered on the last question only. */
   onEdit?: (text: string) => void;
   status: string;
@@ -1204,6 +1303,7 @@ export function Conversation({
               key={message.id} message={message} status={status} userName={userName}
               advanced={advanced}
               onRetry={!thinking && isLast && message.role === "assistant" && retryable ? onRetry : undefined}
+              onSetup={onSetup}
               onEdit={!thinking && isLastQuestion && retryable ? onEdit : undefined}
               onChoose={isLast && !thinking ? onChoose : undefined}
             />

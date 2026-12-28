@@ -39,6 +39,13 @@ const PATHS = {
   arrowDown: "M12 5v14M19 12l-7 7-7-7",
   waves: "M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4",
   speaker: "M11 5 6 9H3v6h3l5 4V5ZM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13",
+  /* How things end: refused, blocked by NANO's own rules, cut short, unclear. */
+  ban: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM5.7 5.7l12.6 12.6",
+  shield: "M12 3l7 2.6V11c0 4.6-2.9 7.9-7 9.9-4.1-2-7-5.3-7-9.9V5.6L12 3Z",
+  minusCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8 12h8",
+  help: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM9.4 9.4a2.7 2.7 0 0 1 5.2.8c0 1.8-2.6 2.2-2.6 3.8M12 17h.01",
+  list: "M9 7h11M9 12h11M9 17h11M5 7h.01M5 12h.01M5 17h.01",
+  alert: "M12 4 2.9 19.5h18.2L12 4ZM12 10v4.2M12 17h.01",
   history: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
 } as const;
 
