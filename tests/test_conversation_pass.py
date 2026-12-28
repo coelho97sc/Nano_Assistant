@@ -1016,6 +1016,10 @@ def test_silence_after_a_wake_never_reaches_the_brain():
 
     engine = VoiceEngine({"enabled": True})
     engine.input_provider.capture = lambda *a, **k: _wav(amplitude=4, seconds=1.0)
+    # The fixed window, so the quiet recording above is what the turn hears. With
+    # pyaudio installed the turn prefers capture_utterance, and this test used
+    # to record the room through the real microphone.
+    engine.input_provider.capture_utterance = None
 
     class ExplodingBrain:
         async def chat(self, *a, **k):
