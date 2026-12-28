@@ -25,6 +25,7 @@ REQUEST
        ├─ argument validation      paths resolved + scope-classified centrally
        ├─ capability resolution    pc_window_close  ->  pc.window.close
        │                           pc_input_press_key(delete) -> pc.input.key_destructive
+       │                           pc_input_hotkey(paste) -> pc.input.paste
        ├─ target binding           _pc_control_target -> `_pc_target`
        ├─ PolicyEngine.evaluate    AUTONOMOUS | APPROVAL_REQUIRED | BLOCKED
        └─ PermissionManager        stored policy, task grants, ALLOW_ONCE
@@ -107,9 +108,11 @@ Groq sees (function names cannot contain dots). The mapping lives in
 | Tool | Capability | Risk | Confirm | Target | Implementation |
 |---|---|---|---|---|---|
 | **`pc_input_type_text`** | `pc.input.type` | **high** | **yes** | `input:type:window:…:#<digest>` | `SendInput` (KEYEVENTF_UNICODE) |
-| `pc_input_press_key` | `pc.input.key` | medium | no | `input:key:<key>:window:…` | `SendInput` |
+| `pc_input_press_key` | `pc.input.key` | medium | no, or **yes** after outside content | `input:key:<key>:window:…` | `SendInput` |
 | **`pc_input_press_key`** (delete/backspace) | `pc.input.key_destructive` | **high** | **yes** | as above | `SendInput` |
-| `pc_input_hotkey` | `pc.input.hotkey` | medium | no | `input:hotkey:<name>:…` | `SendInput` |
+| `pc_input_hotkey` | `pc.input.hotkey` | medium | no, or **yes** after outside content | `input:hotkey:<name>:…` | `SendInput` |
+| **`pc_input_hotkey`** (paste) | `pc.input.paste` | **high** | **yes** | as above | `SendInput` |
+| **`pc_input_hotkey`** (cut) | `pc.input.cut` | **high** | **yes** | as above | `SendInput` |
 | `pc_pointer_scroll` | `pc.pointer.scroll` | low | no | `pointer:scroll:window:…` | `SendInput` (wheel) |
 
 ### Files and folders
@@ -153,7 +156,9 @@ Groq sees (function names cannot contain dots). The mapping lives in
 `PermissionManager.resolve_permission` refuses `ALLOW_FOR_TASK` for
 `pc.file.recycle`, `pc.folder.recycle`, `pc.power.restart`,
 `pc.power.shutdown` and `pc.session.logoff`. Approving one restart cannot
-become approving restarts for the rest of the task.
+become approving restarts for the rest of the task. The same refusal applies to
+`pc.input.paste` and `pc.input.cut`: a grant names the window, not what is on
+the clipboard or selected, and that changes from one time to the next.
 
 ## Why there is no shell
 
@@ -349,7 +354,26 @@ Delete are the same tool and are not the same action.
 Allowed hotkeys: `copy paste cut select_all undo redo save find address_bar`
 (each needing a named window) plus `switch_window` (Alt+Tab) and
 `show_desktop` (Win+D), which act on the desktop and therefore refuse a window
-argument.
+argument. `paste` and `cut` resolve to **capabilities of their own**
+(`pc.input.paste`, `pc.input.cut`) the same way, and always ask. With no window
+named they are refused before anybody is asked.
+
+### Which keys ask, and when
+
+* **Paste, cut, Delete and Backspace ask every time.**
+* **Every other key and shortcut** runs without a card while the conversation
+  holds nothing from outside. Once it does (a page, an attached file, an indexed
+  document, the clipboard: the same mark `core/external_caution.py` keeps), each
+  one asks. `Brain._run_tool` says so to the policy for that one call
+  (`PermissionManager.after_outside_content`), so a key that already asks, or a
+  mode that supervises everything, still shows a single card.
+* **One yes, one key.** A yes to a plan does not cover the keys in it, and a
+  routine cannot hold any. No answer, or no screen to ask on, means no.
+* **The card** (`core/confirmation.py`) names the key or shortcut and the window
+  by program and title, found the same strict way the tool will find it. The
+  title is cleaned (one line, nothing invisible) because the window writes it.
+  For paste it says that whatever is on the clipboard will be pasted; NANO does
+  not read the clipboard to build it.
 
 ### What a keystroke result actually claims
 
@@ -756,7 +780,8 @@ Each step still goes through `Brain._run_tool` (guardrails, policy,
 permission, the duplicate ledger, the executor) or, from the Modos page,
 through `ToolExecutor`. A plan asks the person once only when a step is one
 the guardrails always ask about or when the turn read outside content; a plan
-of safe steps just runs, and closing apps or locking still ask on their own.
+of safe steps just runs, and closing apps, locking and every key that asks
+(see "Which keys ask, and when") still ask on their own.
 A routine can only hold the tools in `protocols.ROUTINE_TOOLS`, each with its
 own argument check: no typing, clipboard, file changes or power off/restart.
 Saving or running a routine after outside content was read asks first.

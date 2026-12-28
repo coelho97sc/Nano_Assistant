@@ -35,6 +35,7 @@ import time
 from typing import Any, AsyncIterator, Callable
 
 from core import task_runner
+from core.guardrails import ASK_AFTER_OUTSIDE_CONTENT
 from core.i18n import tr
 
 logger = logging.getLogger("nano.brain")
@@ -331,11 +332,15 @@ class TaskChains:
         return False
 
     def _plan_approvals(self, args: dict) -> list[dict]:
+        """What a yes to this plan covers. Never a key or a shortcut: those
+        are asked about one by one, when they are about to be sent."""
         out = []
         for step in args.get("steps") or []:
             if not isinstance(step, dict) or not step.get("tool"):
                 continue
             tool = str(step["tool"])
+            if tool in ASK_AFTER_OUTSIDE_CONTENT:
+                continue
             step_args = step.get("args")
             out.append({"tool": tool,
                         "key": self._step_key(tool, step_args) if isinstance(step_args, dict) and step_args

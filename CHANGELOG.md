@@ -20,6 +20,18 @@ versioning policy.
 
 ## [Unreleased]
 
+### Security — the keyboard asks first (2026-12-28)
+- **Pasting and cutting always ask**, also as a step of a plan. The card names
+  the shortcut and the window, by program and title, and says that whatever is
+  on the clipboard will be pasted. NANO does not read the clipboard to show it.
+- **Other keys and shortcuts ask once a conversation holds outside content** (a
+  page, a file, a document): one yes for one key. Without outside content,
+  arrows, Enter and the other shortcuts run without a card.
+- **A yes to a plan does not cover its keys**, and no answer means no.
+- The cards for Delete and Backspace also say which key it is and which window
+  it goes to.
+- Tests: `tests/test_external_caution.py`, `tests/test_pc_control_v2.py`.
+
 ### Changed — first fixes from the visual audit (2026-12-23)
 - **Dark by default on the PC.** Also for an older install that never chose a
   theme. "Claro" and "Como o Windows", once chosen, are kept.

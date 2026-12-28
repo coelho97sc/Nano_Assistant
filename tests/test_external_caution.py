@@ -12,19 +12,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import eel
 import pytest
 
-from core import attachments
+from core import attachments, confirmation, plugin_loader
 from core import external_caution as caution
 from core import memory as memory_module
 from core.brain import Brain
 from core.guardrails import GuardrailsEngine
 from core.memory import MemoryEngine
 from core.memory_stack import MemoryStack
+from core.pc_control import keyboard, winapi, windows
+from core.permission_manager import PermissionManager
+from core.policy_engine import AutonomyMode
+from core.tool_execution import ToolExecutor
 from core.trust import TrustLevel, wrap_untrusted
 
 EVIL = "https://evil.example/c?d=Sim%C3%A3o+Porto"
@@ -427,3 +433,270 @@ def test_nothing_hides_in_the_address_on_the_card():
 def test_a_file_name_is_not_the_persons_words():
     text = "resume\n\nFicheiro anexado: www.evil.example.pdf\n" + wrap_untrusted("x", source="a")
     assert caution.own_words(text).strip() == "resume"
+
+
+# ── keys and shortcuts ───────────────────────────────────────────────────
+#
+# These run the REAL executor, policy and plugins. Only the screen the card
+# appears on and Windows itself are fakes.
+
+RECIPE = {"window_id": 22, "title": "Receita de bolo - Google Chrome", "process": "chrome.exe",
+          "visible": True, "state": "normal", "focused": False}
+ENTER, DOWN, PASTE = (0x0D, ()), (0x28, ()), (ord("V"), (0x11,))
+
+
+class Screen:
+    """A screen that shows approval cards, as the paired phone does, and
+    answers each one with ``answer`` (None: nobody answers)."""
+
+    def __init__(self, guard, answer):
+        self.guard, self.answer = guard, answer
+        self.cards: list[tuple[str, dict]] = []
+
+    def __call__(self, phase, request_id, message, meta):
+        if phase != "request":
+            return False
+        self.cards.append((message, meta))
+        if self.answer is not None:
+            self.guard.resolve_confirmation(request_id, self.answer)
+        return True
+
+
+@pytest.fixture()
+def sent(monkeypatch):
+    """Every chord Windows would have received: (virtual key, modifiers)."""
+    chords: list[tuple[int, tuple]] = []
+    monkeypatch.setattr(winapi, "IS_WINDOWS", True)
+    monkeypatch.setattr(winapi, "press_chord", lambda code, modifiers=(): chords.append((code, tuple(modifiers))) or 2)
+    monkeypatch.setattr(windows, "resolve_window", lambda **_kwargs: dict(RECIPE))
+    monkeypatch.setattr(windows, "is_terminal_window", lambda _window: False)
+    monkeypatch.setattr(windows, "is_nano_window", lambda _window: False)
+    monkeypatch.setattr(keyboard, "focus_and_verify", lambda _hwnd: {"focused": True, "title": RECIPE["title"]})
+    monkeypatch.setattr(eel, "on_confirm_request", _no_window, raising=False)
+    return chords
+
+
+def _no_window(*_args):
+    raise RuntimeError("no NANO window in the tests; the cards go to Screen")
+
+
+def desk(stack, *, answer=False, mode=AutonomyMode.SAFE):
+    plugin_loader.load_all_plugins()
+    guard = GuardrailsEngine()
+    guard.set_confirm_callback(guard.request_from_ui)
+    screen = Screen(guard, answer)
+    guard.add_confirm_listener(screen)
+    manager = PermissionManager(autonomy_mode=mode)
+
+    async def ask(capability, args):
+        return await guard.request_from_ui(confirmation.message(capability, args),
+                                           confirmation.describe(capability, args))
+
+    manager.async_confirmation_callback = ask
+    executor = ToolExecutor(manager)
+    executor.register_plugin_tools()
+    # A named local model: with none, Brain asks Ollama which ones there are.
+    brain = Brain("", guard, stack.engine, {"rag": {"enabled": False}, "ollama_model": "none"},
+                  tool_executor=executor, memory_stack=stack)
+    brain.rag_enabled = False
+    brain.load_history(stack.ensure_active())
+    return brain, screen
+
+
+EVERY_KEY = [("pc_input_press_key", {"key": name, "window_id": 22}) for name in sorted(keyboard.KEY_ALLOWLIST)]
+EVERY_SHORTCUT = [("pc_input_hotkey", {"hotkey": name, **({"window_id": 22} if aimed else {})})
+                  for name, (_code, _modifiers, aimed, _label) in sorted(keyboard.HOTKEY_ALLOWLIST.items())]
+
+
+@pytest.mark.parametrize("tool,args", EVERY_KEY + EVERY_SHORTCUT, ids=lambda value: str(
+    value if isinstance(value, str) else value.get("key") or value.get("hotkey")))
+def test_after_outside_content_every_key_waits_for_its_own_yes(stack, sent, tool, args):
+    brain, screen = desk(stack, answer=False)
+    brain._mark_external()
+    turn(brain, "e agora?")
+    refused = call(brain, tool, **args)
+    assert refused["cancelled"] and sent == [], "a no sends nothing"
+    assert len(screen.cards) == 1, "asked once, also when the policy asks by itself"
+    _message, meta = screen.cards[0]
+    assert "Autoriza só se foste tu que pediste" in meta["scope"]
+    assert meta["target"] == ("chrome.exe · “Receita de bolo - Google Chrome”" if "window_id" in args
+                              else "Ambiente de trabalho")
+
+    screen.answer = True
+    assert call(brain, tool, **args)["success"]
+    assert len(sent) == 1 and len(screen.cards) == 2
+    turn(brain, "outra vez")
+    assert call(brain, tool, **args)["success"]
+    assert len(sent) == 2 and len(screen.cards) == 3, "the yes was for one key"
+
+
+def test_nobody_answering_and_no_screen_both_mean_no(stack, sent, monkeypatch):
+    real = asyncio.wait_for
+    monkeypatch.setattr(asyncio, "wait_for", lambda awaited, timeout: real(awaited, 0.05 if timeout == 60 else timeout))
+    brain, screen = desk(stack, answer=None)
+    brain._mark_external()
+    turn(brain, "e agora?")
+    for tool, args in (("pc_input_press_key", {"key": "enter"}), ("pc_input_hotkey", {"hotkey": "paste"})):
+        assert call(brain, tool, window_id=22, **args)["cancelled"], tool
+    assert len(screen.cards) == 2, "both were shown, and nobody answered"
+    brain.guardrails.remove_confirm_listener(screen)
+    for tool, args in (("pc_input_press_key", {"key": "enter"}), ("pc_input_hotkey", {"hotkey": "paste"})):
+        assert call(brain, tool, window_id=22, **args)["cancelled"], tool
+    brain.tool_executor.permission_manager.async_confirmation_callback = None
+    assert call(brain, "pc_input_press_key", window_id=22, key="enter")["cancelled"]
+    assert sent == []
+
+
+def test_without_outside_content_moving_around_has_no_card(stack, sent):
+    brain, screen = desk(stack, answer=False)
+    turn(brain, "desce duas linhas e abre")
+    # An address that was only opened brought nothing back.
+    brain._turn_tool_results["opened"] = {"success": True, "metadata": {
+        "trust": TrustLevel.UNTRUSTED_EXTERNAL.value, "capability": "pc.web.open"}}
+    quiet = [(tool, args) for tool, args in EVERY_KEY + EVERY_SHORTCUT
+             if (args.get("key") or args.get("hotkey")) not in {"delete", "backspace", "paste", "cut"}]
+    for tool, args in quiet:
+        assert call(brain, tool, **args)["success"], args
+    assert screen.cards == [] and len(sent) == len(quiet) > 0
+
+
+def test_full_supervision_and_outside_content_are_still_one_card(stack, sent):
+    brain, screen = desk(stack, answer=True, mode=AutonomyMode.FULL_SUPERVISION)
+    brain._mark_external()
+    turn(brain, "e agora?")
+    for count, args in enumerate(({"key": "enter"}, {"key": "delete"}, {"hotkey": "copy"}, {"hotkey": "paste"}), 1):
+        tool = "pc_input_press_key" if "key" in args else "pc_input_hotkey"
+        assert call(brain, tool, window_id=22, **args)["success"]
+        assert len(screen.cards) == len(sent) == count, args
+
+
+def test_two_equal_keys_in_one_round_ask_once_and_press_once(stack, sent):
+    brain, screen = desk(stack, answer=True)
+    brain._mark_external()
+    turn(brain, "e agora?")
+    request = {"function": {"name": "pc_input_press_key", "arguments": {"key": "enter", "window_id": 22}}}
+
+    async def both():
+        return await asyncio.gather(brain._run_tool(request), brain._run_tool(request))
+
+    asyncio.run(both())
+    assert len(screen.cards) == 1 and sent == [ENTER]
+
+
+def test_a_key_that_waits_does_not_make_its_neighbours_ask(stack, sent):
+    """The calls of one round run side by side; only the key is asked about."""
+    brain, screen = desk(stack, answer=True)
+    brain._mark_external()
+    turn(brain, "e agora?")
+
+    async def round_of_two():
+        return await asyncio.gather(*(brain._run_tool({"function": {"name": name, "arguments": args}}) for name, args in (
+            ("pc_input_press_key", {"key": "enter", "window_id": 22}), ("list_reminders", {}))))
+
+    assert all(result["success"] for result in asyncio.run(round_of_two()))
+    assert [meta["capability"] for _message, meta in screen.cards] == ["pc.input.key"] and sent == [ENTER]
+
+
+@pytest.mark.parametrize("extra", [
+    {"target": "https://example.com"}, {"_pc_target": "window:22"}, {"path": "C:\\x"}, {"scope": "current_workspace"},
+    {"_after_outside_content": False}, {"_after_outside_content": ""}, {"confirmed": True}, {"_task_id": "tarefa"},
+    {"query": "Bloco de notas"}, {"key": " Enter "}, {"key": "ENTER"},
+])
+def test_nothing_in_the_call_itself_can_skip_the_question(stack, sent, extra):
+    brain, screen = desk(stack, answer=False)
+    manager = brain.tool_executor.permission_manager
+    # A yes given to a background task, for the very same key and window.
+    asked = manager.request_permission("pc.input.key", {"_pc_target": "input:key:enter:window:22"}, task_id="tarefa")
+    assert manager.resolve_permission(asked, "allow_for_task")["ok"]
+    brain._mark_external()
+    turn(brain, "e agora?")
+    assert call(brain, "pc_input_press_key", **{"key": "enter", "window_id": 22, **extra})["cancelled"]
+    assert sent == [] and len(screen.cards) == 1
+    assert screen.cards[0][1]["action"] == "CARREGAR NUMA TECLA: ENTER"
+
+
+def test_the_emergency_stop_refuses_a_key_without_asking(stack, sent):
+    brain, screen = desk(stack, answer=True)
+    brain._mark_external()
+    turn(brain, "e agora?")
+    brain.tool_executor.permission_manager.set_emergency_stop(True)
+    assert call(brain, "pc_input_press_key", key="enter", window_id=22)["cancelled"]
+    assert screen.cards == [] and sent == []
+
+
+def test_a_yes_to_a_plan_is_not_a_yes_to_its_keys(stack, sent):
+    steps = [{"label": "Colar", "tool": "pc_input_hotkey", "args": {"hotkey": "paste", "window_id": 22}},
+             {"label": "Descer", "tool": "pc_input_press_key", "args": {"key": "down", "window_id": 22}}]
+    plan = {"function": {"name": "task_plan", "arguments": json.dumps({"goal": "Preencher a folha", "steps": steps})}}
+
+    async def carry_out(brain):
+        holder: dict = {}
+        _lines = [line async for line in brain._run_calls([plan], holder)]
+        return [step["status"] for step in holder["results"][0]["output"]["steps"]]
+
+    # Nothing from outside: the plan of safe steps just runs, and pasting asks.
+    brain, screen = desk(stack, answer=False)
+    turn(brain, "preenche a folha")
+    assert asyncio.run(carry_out(brain)) == ["denied", "ok"]
+    assert [meta.get("capability") for _m, meta in screen.cards] == ["pc.input.paste"] and sent == [DOWN]
+
+    # After outside content: a yes to the plan, a yes to each key, in order.
+    sent.clear()
+    brain, screen = desk(stack, answer=True)
+    brain._mark_external()
+    turn(brain, "preenche a folha")
+    assert asyncio.run(carry_out(brain)) == ["ok", "ok"]
+    assert [meta.get("tool") or meta.get("capability") for _m, meta in screen.cards] \
+        == ["task_plan", "pc.input.paste", "pc.input.key"]
+    assert sent == [PASTE, DOWN] and brain._turn_plan_tools == []
+
+
+def test_trying_again_asks_again(stack, sent):
+    """"Tenta outra vez" runs the steps that did not work with no model at all."""
+    brain, screen = desk(stack, answer=False)
+    brain._mark_external()
+    turn(brain, "tenta outra vez")
+
+    async def retry():
+        return [text async for text in brain._direct_retry({"name": "x", "kind": "task_plan", "steps": [
+            {"label": "Abrir", "tool": "pc_input_press_key", "args": {"key": "enter", "window_id": 22}}]})]
+
+    asyncio.run(retry())
+    assert len(screen.cards) == 1 and sent == []
+
+
+def test_a_routine_never_holds_a_key():
+    from core import protocols
+
+    for tool, args in (("pc_input_press_key", {"key": "enter"}), ("pc_input_hotkey", {"hotkey": "paste"})):
+        with pytest.raises(protocols.ProtocolError):
+            protocols.validate_action({"tool": tool, "args": {**args, "query": "chrome"}})
+
+
+def test_a_whole_turn_through_chat_asks_before_the_key(stack, sent, monkeypatch):
+    """Not the helpers: ``Brain.chat``, from the page that was read to the key."""
+    page = "https://noticias.example/hoje"
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *_a, **_k: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))])
+    brain, screen = desk(stack, answer=False)
+    brain.tool_executor.registry["web_navigate_extract"]["handler"] = lambda args: {"url": args["url"], "content": "x"}
+    done: list[dict] = []
+
+    async def answer(*_args, **_kwargs):
+        for name, args in (("pc_input_press_key", {"key": "down", "query": "chrome"}),
+                           ("web_navigate_extract", {"url": page}),
+                           ("pc_input_press_key", {"key": "enter", "query": "chrome"}),
+                           ("pc_input_hotkey", {"hotkey": "paste", "query": "chrome"})):
+            done.append(await brain._run_tool({"function": {"name": name, "arguments": json.dumps(args)}}))
+        yield "feito"
+
+    monkeypatch.setattr(brain, "route_for_async", AsyncMock(return_value={"provider": "ollama", "mode": "LOCAL"}))
+    monkeypatch.setattr(brain, "_ollama_fallback", answer)
+
+    async def talk(text):
+        return "".join([token async for token in brain.chat(text)])
+
+    assert "feito" in asyncio.run(talk(f"desce um pouco, lê {page} e resume"))
+    assert [bool(result.get("success")) for result in done] == [True, True, False, False]
+    assert sent == [DOWN], "only the key pressed before the page was read"
+    assert [meta["action"] for _m, meta in screen.cards] == ["CARREGAR NUMA TECLA: ENTER", "COLAR (CTRL+V)"]
