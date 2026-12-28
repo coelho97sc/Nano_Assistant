@@ -32,6 +32,7 @@ result instead of touching Windows again.
 
 from __future__ import annotations
 import asyncio
+import contextvars
 import hmac
 import json
 import logging
@@ -44,6 +45,7 @@ from core import clarification
 from core.brain_tasks import TaskChains
 from core.external_caution import ExternalCaution
 from core import reminder_intent
+from core import response_meta
 from core.i18n import tr
 from core import i18n
 from core import attachments
@@ -131,6 +133,13 @@ def _is_connection_failure(exc: BaseException) -> bool:
 # core.provider_status and is SHARED with the Settings UI, which used to probe
 # the same account independently once per second. See provider_status for the
 # TTL and for why the chat path must use the async accessor.
+
+
+#: The approval the CURRENT tool call is waiting for. A context variable because
+#: the calls of one round run side by side, each in its own task with its own
+#: card; the value is a dict so that what happens inside the call is seen by it.
+_CALL_APPROVAL: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "nano_call_approval", default=None)
 
 
 class RateLimited(RuntimeError):
@@ -421,6 +430,11 @@ class Brain(TaskChains, ExternalCaution):
         #: both passed the ledger lookup before either wrote to it.
         self._turn_tool_inflight: dict[str, asyncio.Future] = {}
         self.turn_clarification: dict | None = None
+        #: How each action of the CURRENT turn ended, in order, for the window:
+        #: ``{"name", "ending"}``, one of response_meta.ACTION_ENDINGS.
+        self.turn_actions: list[dict] = []
+        #: The same words per call, plan steps included: (tool, result, word).
+        self._turn_endings: list[tuple[str, dict, str]] = []
         self.conversation: list[dict] = []
         self.groq_model = str(cfg.get("groq_model") or providers.DEFAULT_FAST_MODEL)
         # Two cloud tiers; the strong one is only reached by an explicit
@@ -1506,9 +1520,11 @@ class Brain(TaskChains, ExternalCaution):
                       for c in calls]
             # A plan or routine NANO runs itself shows each step as it goes.
             ran: dict = {}
+            before = len(self._turn_endings)
             async for status in self._run_calls(shaped, ran):
                 yield status
             results = ran["results"]
+            self._note_endings([c["name"] for c in calls], results, before)
             for index, (call, result) in enumerate(zip(calls, results)):
                 if isinstance(result, Exception):
                     logger.error("Tool %s falhou", call["name"], exc_info=result)
@@ -1584,6 +1600,8 @@ class Brain(TaskChains, ExternalCaution):
         self._begin_caution_turn(user_message)
         # The question an AMBIGUOUS PC target leaves for the user, if any.
         self.turn_clarification = None
+        self.turn_actions = []
+        self._turn_endings = []
         self.conversation.append({"role": "user", "content": user_message})
         self._trim_conversation()
 
@@ -1900,7 +1918,8 @@ class Brain(TaskChains, ExternalCaution):
             "tools_offered": 0, "direct_action": "protocol", "provider_attempts": [],
         }
         self._turn_direct = True      # the person's own phrase, no model involved
-        yield f"_thinking_:⚙️ {protocol.get('name', '')}..."
+        name, before = str(protocol.get("name") or ""), len(self._turn_endings)
+        yield f"_thinking_:⚙️ {name}..."
         if self.tool_executor is None:
             answer = tr("Execução indisponível: falta a autoridade central.")
         else:
@@ -1920,6 +1939,10 @@ class Brain(TaskChains, ExternalCaution):
                 logger.exception("Protocol %s failed", protocol.get("id"))
                 result = {"ok": False, "message": tr("O protocolo “{name}” falhou.",
                                                     name=protocol.get("name", "")), "steps": []}
+                self._note_ending(name, "failed")
+            else:
+                self._note_ending(name, response_meta.steps_ending(
+                    result.get("steps"), [word for *_call, word in self._turn_endings[before:]]))
             if result.get("plan_steps") and result.get("steps"):
                 self._remember_run(str(protocol.get("name") or ""), result["plan_steps"],
                                    {**result, "ok": all(o.get("ok") for o in result["steps"])},
@@ -1957,11 +1980,13 @@ class Brain(TaskChains, ExternalCaution):
         self.conversation.append({"role": "assistant", "content": None, "tool_calls": [call]})
         self._turn_direct = True      # the person's own words, no model involved
         yield "_thinking_:⚙️ set_reminder..."
+        before = len(self._turn_endings)
         try:
             result = await self._run_tool({"function": call["function"]})
         except Exception:
             logger.exception("Direct reminder failed")
             result = {"ok": False, "error": "tool_failed"}
+        self._note_endings(["set_reminder"], [result], before)
         output = result.get("output") if isinstance(result.get("output"), dict) else None
         effective = dict(output) if output else {}
         effective["success"] = bool(result.get("success")) and bool(
@@ -2308,6 +2333,91 @@ class Brain(TaskChains, ExternalCaution):
         return replay
 
     async def _run_tool(self, tool_call) -> dict:
+        """One call through the whole gate, and the word for how it ended.
+
+        The word is only for the window (core/response_meta.py). The result the
+        model reads, and everything that decides whether the call runs, is
+        ``_gated_call``'s and is handed back untouched.
+        """
+        approval: dict = {}
+        outer = _CALL_APPROVAL.get()           # a routine's step runs inside its call
+        _CALL_APPROVAL.set(approval)
+        listen = getattr(self.guardrails, "add_confirm_listener", None)
+        if callable(listen):
+            listen(self._note_approval)        # the same listener is only added once
+        try:
+            result = await self._gated_call(tool_call)
+        finally:
+            _CALL_APPROVAL.set(outer)
+        try:
+            name = self._call_name(tool_call)
+            word = response_meta.action_ending(
+                result, answer=self._approval_answer(approval), stopped=self._should_stop())
+            if word != "ok" and (result.get("metadata") or {}).get("replayed"):
+                # The twin of a call that was already waiting for its answer: it
+                # asked nothing of its own, so it ended the way that one did.
+                word = next((said for tool, _result, said in reversed(self._turn_endings)
+                             if tool == name), word)
+            self._turn_endings.append((name, result, word))
+        except Exception:
+            # The action is over either way. A word for a card must never turn
+            # what it did into an error for the model.
+            logger.exception("Could not note how a tool call ended")
+        return result
+
+    def _note_approval(self, phase: str, request_id: str, _message: Any = None, _meta: Any = None) -> bool:
+        """Keep the answer the current call is waiting for (a guardrails listener).
+
+        It only looks: a refusal and a card nobody answered both come back from
+        the guardrails as a plain False, and the window must not tell the
+        person they said no when they said nothing. Returns False because the
+        request was not shown anywhere it can be decided.
+        """
+        approval = _CALL_APPROVAL.get()
+        if phase == "request" and approval is not None:
+            pending = getattr(self.guardrails, "_pending", {}).get(request_id)
+            approval["answer"] = pending[1] if pending else None
+        return False
+
+    @staticmethod
+    def _approval_answer(approval: dict) -> str | None:
+        """"no", "none" (asked, and no no was given) or None (nothing asked)."""
+        if "answer" not in approval:
+            return None
+        future = approval["answer"]
+        said_no = (future is not None and future.done() and not future.cancelled()
+                   and future.exception() is None and future.result() is False)
+        return "no" if said_no else "none"
+
+    def _note_endings(self, names: list[str], results: list, before: int) -> None:
+        """The endings of one announced round, for the window's cards.
+
+        ``before`` is how many calls the turn had made when the round started:
+        a plan or routine answers with a result of its own, and its word comes
+        from its steps and from the calls they made.
+        """
+        made = self._turn_endings[before:]
+        for name, result in zip(names, results):
+            word = next((said for _tool, own, said in made if own is result), None)
+            if word is None:
+                word = response_meta.action_ending(result)
+                output = result.get("output") if isinstance(result, dict) else None
+                if word != "ok" and isinstance(output, dict) and output.get("executed_by_nano"):
+                    # "skipped" is a step already done, or one whose launch
+                    # failed -- and that launch is in the list by itself.
+                    steps = [{**step, "ok": step.get("status") in ("ok", "skipped")}
+                             for step in output.get("steps") or []]
+                    word = response_meta.steps_ending(steps, [said for *_call, said in made])
+            self._note_ending(name, word)
+
+    def _note_ending(self, name: str, word: str) -> None:
+        """One card's ending, under the name(s) the status line announced: the
+        window splits that line at commas, and a routine may be called
+        "Boa noite, NANO"."""
+        self.turn_actions.extend({"name": part.strip(), "ending": word}
+                                 for part in str(name).split(",") if part.strip())
+
+    async def _gated_call(self, tool_call) -> dict:
         if isinstance(tool_call, dict):
             fn = tool_call.get("function") or {}
             name = str(fn.get("name", ""))
@@ -2755,9 +2865,11 @@ class Brain(TaskChains, ExternalCaution):
                     self.conversation.append(msg)
 
                     ran: dict = {}
+                    before = len(self._turn_endings)
                     async for status in self._run_calls(tool_calls, ran):
                         yield status
                     results = ran["results"]
+                    self._note_endings(tool_names, results, before)
                     for tc, result in zip(tool_calls, results):
                         if isinstance(result, Exception):
                             logger.error("Tool local falhou", exc_info=result)
