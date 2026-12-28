@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-Desktop-111111?style=for-the-badge&logo=windows11&logoColor=8EB5FF" />
   <img alt="Python" src="https://img.shields.io/badge/Python-3.12%2B-111111?style=for-the-badge&logo=python&logoColor=8EB5FF" />
-  <img alt="Electron" src="https://img.shields.io/badge/Electron-44-111111?style=for-the-badge&logo=electron&logoColor=8EB5FF" />
+  <img alt="Electron" src="https://img.shields.io/badge/Electron-45-111111?style=for-the-badge&logo=electron&logoColor=8EB5FF" />
   <img alt="Next.js" src="https://img.shields.io/badge/Next.js-16-111111?style=for-the-badge&logo=nextdotjs&logoColor=8EB5FF" />
 </p>
 
@@ -479,7 +479,8 @@ executor genérico.
 - consultar e alterar volume, mute / unmute
 - reproduzir, pausar e saltar faixas
 - ler e alterar o brilho dos monitores que o suportam
-- escrever texto e usar atalhos numa janela indicada
+- escrever texto e usar atalhos numa janela indicada (escrever, colar, cortar e
+  apagar pedem sempre autorização)
 - ler, escrever e limpar a área de transferência
 
 ### Ficheiros, web e sistema
@@ -576,6 +577,11 @@ verificado. O navegador sem janela verifica cada pedido e cada WebSocket que
 uma página abre. Escrever um ficheiro que corre ao abrir (`.bat`, `.ps1`, `.lnk`,
 `.exe`, …) fora da pasta do projeto é recusado sem perguntar.
 
+**O que vem de fora nunca dá ordens.** Depois de uma conversa ler uma página, um
+ficheiro ou um documento, o NANO pergunta antes de abrir um endereço que não
+escreveste, de carregar numa tecla ou de usar um atalho. Cada "sim" vale para uma
+só ação, um "sim" a um plano não cobre as teclas dele, e sem resposta é não.
+
 Os handlers de plugin nunca são invocados diretamente: o `plugin_loader` recusa
 executar um handler a menos que quem chama apresente o ToolExecutor como
 autoridade de execução, por isso contornar o pipeline falha fechado.
@@ -663,28 +669,34 @@ cd electron && npm test      :: shell desktop
 cd frontend && npm run build :: bundle de produção
 ```
 
-O CI no GitHub Actions corre seis verificações em cada push e pull request:
+O CI no GitHub Actions corre estas verificações em cada pull request e em cada
+entrada no `main`. As marcadas com ★ são obrigatórias para entrar no `main`:
 
 | Job | O que corre |
 |---|---|
-| **Python tests (ubuntu-latest)** | a suite backend, e uma segunda passagem por ordem baralhada |
-| **Python tests (windows-latest)** | a mesma suite na plataforma alvo |
-| **Frontend** | typecheck e build de produção |
-| **Electron tests** | testes da shell desktop |
-| **Chromium UI tests** | 57 testes que carregam o **bundle de produção** no Chromium do próprio Electron, sob `xvfb` |
-| **Security static checks** | rejeita `shell=True`, `os.system`, `os.popen`, `eval`, `exec`, e permissões de workflow desnecessárias |
+| ★ **Python tests (ubuntu-latest)** | a suite backend, e uma segunda passagem por ordem baralhada |
+| ★ **Python tests (windows-latest)** | a mesma suite na plataforma alvo |
+| ★ **Frontend typecheck and build** | typecheck e build de produção |
+| ★ **Electron tests** | testes da shell desktop, em Linux e em Windows; só fica verde se os dois passarem |
+| ★ **Chromium UI tests** | carrega o **bundle de produção** no Chromium do próprio Electron, sob `xvfb` |
+| **Chromium UI tests (windows-latest)** | os mesmos testes de interface, em Windows |
+| ★ **Security static checks** | rejeita `shell=True`, `os.system`, `os.popen`, `eval`, `exec`, e permissões de workflow desnecessárias |
+| **Python dependency locks** | os ficheiros de versões fixas batem certo com os requisitos |
+| **CodeQL** | análise de segurança do código Python, JavaScript/TypeScript, Java/Kotlin e dos workflows |
+
+A app Android e o reencaminhador têm os seus próprios testes, que correm quando
+`mobile/` ou `relay/` mudam. Nenhum teste abre o microfone do PC.
 
 Os testes de Chromium **correm mesmo** — costumavam ser saltados no CI porque
 todos os módulos procuravam `electron.exe`, um nome que não pode existir em
 Linux, e o skip lia-se como um pass. Deixou de ser assim.
 
 Isto não é cobertura de todo o comportamento possível da UI. O que o job de
-Chromium cobre são quatro harnesses conduzidos a partir do pytest —
-`render-check` (layout de 1920 até 940×620), `chat-drive`, `settings-drive` e
-`memory-render` — mais os contratos de UI que os acompanham. O que **não** corre
+Chromium cobre são cinco harnesses conduzidos a partir do pytest —
+`render-check` (layout de 1920 até 940×620), `chat-drive`, `settings-drive`,
+`memory-render` e `nubi-drive` — mais os contratos de UI que os acompanham. O que **não** corre
 no CI: `csp-check`, `overlay-live`, `island-visual` e
-`focus-trap-render`, que pertencem ao gate manual de release, o caminho de
-renderização em Windows, e a verificação da
+`focus-trap-render`, que pertencem ao gate manual de release, e a verificação da
 aplicação real. Ver [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ---
