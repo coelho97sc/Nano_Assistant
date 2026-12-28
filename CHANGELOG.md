@@ -32,6 +32,27 @@ versioning policy.
   it goes to.
 - Tests: `tests/test_external_caution.py`, `tests/test_pc_control_v2.py`.
 
+### Fixed — action cards tell the truth, one calm error (2026-12-28)
+- **A card no longer shows a tick over an action that did not happen.** Every
+  card turned into "✓" when the answer ended. `on_stream_end` now carries one
+  fixed word per action (`actions: [{name, ending}]`, from
+  `core/response_meta.ACTION_ENDINGS`), never an argument, a path or an error.
+  The card says it with an icon and words: "Concluída", "Falhou", "Recusada"
+  (you said no), "Bloqueada por segurança" (NANO's own rules), "Cancelada"
+  (nobody answered, or the emergency stop) or "Faltou escolher" (NANO asked
+  which one).
+- **An ending nobody reported is not success.** It reads "Sem confirmação do
+  resultado".
+- **An action that ran twice with different endings shows both.**
+- **Cards stay on their own turn.** A reminder arriving half way through an
+  answer used to take the next card, which then never ended. The steps of a plan
+  are a line of text while they run, no longer cards of their own.
+- **An error is a quiet card inside the conversation**, not a red band across
+  the window, with one button: "Tentar de novo", "Configurar IA" when no AI
+  service can answer, or "Recarregar" when the engine is gone. What had already
+  been written stays above it, and internal codes are no longer shown.
+- **The rate limit says its wait once**, as a live countdown.
+
 ### Changed — first fixes from the visual audit (2026-12-23)
 - **Dark by default on the PC.** Also for an older install that never chose a
   theme. "Claro" and "Como o Windows", once chosen, are kept.

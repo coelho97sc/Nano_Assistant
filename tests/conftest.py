@@ -272,6 +272,38 @@ def _no_real_microphone_mute_state(monkeypatch):
 
 
 @_pytest.fixture(autouse=True)
+def _no_real_microphone(monkeypatch):
+    """Never record from the microphone of the PC that runs the tests.
+
+    With pyaudio installed, a voice-turn test that stubbed the wrong capture
+    method opened the real microphone for a few seconds on every run. The
+    recorder turns an open failure into an ordinary "microphone unavailable",
+    so raising alone could go unseen: the attempt also fails the test.
+    A test that brings its own fake PyAudio is left alone.
+    """
+    import importlib
+
+    try:
+        provider = importlib.import_module("core.voice").AudioInputProvider
+    except Exception:
+        yield
+        return
+    opened: list[int] = []
+    real_open_input = provider._open_input
+
+    def open_input(self, pa, rate):
+        if type(pa).__module__.split(".")[0] != "pyaudio":
+            return real_open_input(self, pa, rate)
+        opened.append(rate)
+        raise RuntimeError("tests never open the real microphone")
+
+    monkeypatch.setattr(provider, "_open_input", open_input)
+    yield
+    if opened:
+        _pytest.fail("this test tried to record from the real microphone", pytrace=False)
+
+
+@_pytest.fixture(autouse=True)
 def _no_real_chimes(monkeypatch):
     """Never play NANO's chimes out loud while the tests run.
 

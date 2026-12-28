@@ -4788,12 +4788,23 @@ def _mark_thread_if_external(owner: str | None) -> None:
         logger.exception("Não foi possível marcar a conversa com conteúdo externo")
 
 
+def _turn_actions() -> dict:
+    """How this turn's actions ended, for its cards; nothing when none ran.
+
+    Fixed words beside names the status line already announced
+    (core/response_meta.py). Live only: the stored row does not carry it.
+    """
+    actions = response_meta.actions_for_window(getattr(brain, "turn_actions", None))
+    return {"actions": actions} if actions else {}
+
+
 async def _process_message(user_text: str, msg_id: str | None = None,
                            blocking_tts: bool = False, source: str = "text",
                            conversation_id: str | None = None,
                            attachments: list[dict] | None = None) -> dict:
     if not msg_id:
         msg_id = uuid.uuid4().hex
+    asked_brain = False
     try:
         # ONE funnel for persistence. The stack writes into the thread that OWNS
         # this turn, keeps the retrieval index in step, and defers summarisation
@@ -4833,6 +4844,7 @@ async def _process_message(user_text: str, msg_id: str | None = None,
         _emit_stream_start(msg_id, user_text)
         full_response, status_updates = "", []
         rate_limit: dict | None = None
+        asked_brain = True
         async for token in brain.chat(chat_attachments.compose(user_text, attachments),
                                       stream=True):
             # Control tokens never reach the answer. The rate-limit payload used
@@ -4883,6 +4895,7 @@ async def _process_message(user_text: str, msg_id: str | None = None,
             # Safe diagnostics only: provider, model, tier, token counts and
             # latency. Never the prompt, never a tool argument, never the key.
             "meta": safe_meta,
+            **_turn_actions(),
         }
         if rate_limit:
             result["rate_limit"] = rate_limit
@@ -4905,7 +4918,9 @@ async def _process_message(user_text: str, msg_id: str | None = None,
     except Exception:
         logger.exception("Erro no _process_message")
         error_result = {"msg_id": msg_id, "text": tr("Ocorreu um erro ao processar o teu pedido."),
-                        "ok": False, "error": "processing_error"}
+                        "ok": False, "error": "processing_error",
+                        # What ran before it broke did run, and is still said.
+                        **(_turn_actions() if asked_brain else {})}
         _emit_stream_error(msg_id, "processing_error", error_result["text"])
         _emit_stream_end(msg_id, error_result)
         return error_result

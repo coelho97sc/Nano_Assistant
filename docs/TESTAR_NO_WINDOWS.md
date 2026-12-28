@@ -264,6 +264,14 @@ Precisa de um modelo com ferramentas (Groq/Gemini/Mistral, ou o local).
 - [ ] 131. **Modo avançado.** Com ele desligado, a secção PC não mostra **Tarefas** e o painel do lado não mostra "Agentes". Liga-o em Definições → Geral: voltam.
 - [ ] 132. **Textos.** Em Definições → Voz → testar o "Ei Nano" lê-se **Reconheci** ou **Não reconheci**. Em PC → Componentes (Modo avançado) a visão já não diz "Ainda não implementado".
 
+### Como acabou cada ação, e um erro calmo (2026-12-28)
+- [ ] 133. **Concluída.** Pede `quanto espaço livre tenho no disco?`. O cartão da ação acaba com um **✓** e a palavra **Concluída**.
+- [ ] 134. **Recusada.** Abre o Bloco de notas e pede `fecha o Bloco de notas`. Quando o NANO pedir autorização, carrega em recusar. O cartão diz **Recusada**, sem ✓, e o Bloco de notas continua aberto.
+- [ ] 135. **Cancelada.** Repete o 134, mas não respondas à autorização e espera um minuto. O cartão diz **Cancelada**: não disseste que não, só não respondeste.
+- [ ] 136. **Falhou.** Pede `abre a aplicação Xptozinha`. O cartão não pode ter ✓: diz **Falhou** (ou **Faltou escolher**, se o NANO te perguntar qual é).
+- [ ] 137. **Erro calmo.** Se uma resposta falhar, aparece um cartão dentro da conversa, sem faixa vermelha de um lado ao outro da janela, com um só botão. Carrega em **Tentar de novo**: a mesma pergunta é feita outra vez. Sem internet (modo **CLOUD**), a explicação vem na própria resposta e o botão **Tentar de novo** está por baixo dela.
+- [ ] 138. **Inglês e letra grande.** Muda a língua para inglês e repete o 134 (**Denied**). Põe o Windows a 150% e confirma que nenhum texto dos cartões fica cortado.
+
 ### Teclas e atalhos com autorização (2026-12-28)
 - [ ] 140. **Colar pergunta sempre.** Copia uma frase qualquer, abre o Bloco de notas e pede `cola no Bloco de notas`. Aparece um cartão **COLAR (CTRL+V)** a dizer que cola o que está na área de transferência, com o programa e o título da janela. (Se o cartão só mostrar o nome que disseste, o NANO ainda não sabe qual é a janela: não cola nada e volta a perguntar.) Recusa: o Bloco de notas fica vazio. Pede outra vez e autoriza: a frase aparece **uma** vez.
 - [ ] 141. **Cortar também.** Seleciona uma palavra no Bloco de notas e pede `corta o que está selecionado no Bloco de notas`. Aparece **CORTAR (CTRL+X)**. Recusa: a palavra continua lá.
