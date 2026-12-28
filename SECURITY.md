@@ -157,7 +157,10 @@ it never executes in practice. See `docs/SECURITY_POLICY.md`.
   the person did not write and no search returned runs only after a yes on a
   card that shows it whole. Exact match only: the same site with another path
   or query asks. Getting such an address opened, read or posted to without that
-  card, or hiding part of it on the card, is a vulnerability.
+  card, or hiding part of it on the card, is a vulnerability. In the same
+  conversation every key and shortcut asks too, one yes for one key; pasting,
+  cutting, Delete and Backspace always ask. Sending one without its card is a
+  vulnerability.
 
 ## Known limitations
 
@@ -192,6 +195,10 @@ Stated plainly rather than left for someone to discover:
   see in the history, and stops two identical calls in one response from both
   executing. It is not a transactional guarantee across turns, and it does not
   make a non-idempotent tool idempotent in general.
-* **No code signing yet.** Nothing is packaged or signed, so there is no
-  supply-chain guarantee on a built artifact — because there is no built
-  artifact.
+* **The Windows installer is not code-signed yet.** Windows shows "unknown
+  publisher" and SmartScreen may warn. Download only from this repository's
+  Releases page and check the file against `SHA256SUMS.txt`. Once installed,
+  NANO accepts an update only when the update feed carries this project's
+  signature (see [docs/UPDATES.md](docs/UPDATES.md)); that does not vouch for the
+  first download. The plan for signing is in
+  [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).

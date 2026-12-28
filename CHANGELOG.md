@@ -20,6 +20,12 @@ versioning policy.
 
 ## [Unreleased]
 
+### Docs — security and quality pages match the project (2026-12-28)
+- README: the checks CI really runs and which ones the `main` branch requires,
+  what outside content can and cannot do, and Electron 45.
+- SECURITY.md: the installer is published and not code-signed; it used to say
+  that nothing was packaged.
+
 ### Security — the keyboard asks first (2026-12-28)
 - **Pasting and cutting always ask**, also as a step of a plan. The card names
   the shortcut and the window, by program and title, and says that whatever is
