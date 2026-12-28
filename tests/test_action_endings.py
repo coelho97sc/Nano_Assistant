@@ -15,6 +15,7 @@ import pytest
 
 import core.guardrails as guardrails_module
 import core.main as main
+from core import plugin_loader
 from core.guardrails import GuardrailsEngine
 from core.permission_manager import PermissionManager
 from core.tool_execution import ToolExecutor
@@ -38,6 +39,8 @@ class Engine:
         self.asked: list[str] = []
         self.says = says
         self.guard.add_confirm_listener(self._person)
+        # Another test may have left its own plugins loaded; the CI shuffles them.
+        plugin_loader.load_all_plugins()
         self.executor = ToolExecutor(permission_manager=self.manager)
         self.executor.register_plugin_tools()
         for name, handler in handlers.items():
