@@ -20,6 +20,18 @@ versioning policy.
 
 ## [Unreleased]
 
+### Security — the keyboard asks first (2026-12-28)
+- **Pasting and cutting always ask**, also as a step of a plan. The card names
+  the shortcut and the window, by program and title, and says that whatever is
+  on the clipboard will be pasted. NANO does not read the clipboard to show it.
+- **Other keys and shortcuts ask once a conversation holds outside content** (a
+  page, a file, a document): one yes for one key. Without outside content,
+  arrows, Enter and the other shortcuts run without a card.
+- **A yes to a plan does not cover its keys**, and no answer means no.
+- The cards for Delete and Backspace also say which key it is and which window
+  it goes to.
+- Tests: `tests/test_external_caution.py`, `tests/test_pc_control_v2.py`.
+
 ### Fixed — action cards tell the truth, one calm error (2026-12-28)
 - **A card no longer shows a tick over an action that did not happen.** Every
   card turned into "✓" when the answer ended. `on_stream_end` now carries one

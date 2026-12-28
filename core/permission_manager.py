@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import json
 import uuid
@@ -11,6 +13,7 @@ from typing import Any, Callable
 
 from core.app_paths import DATA_DIR
 from core.atomic_storage import write_bytes
+from core.confirmation import AFTER_OUTSIDE_CONTENT
 from core.policy_engine import (
     AuthorityDecision,
     AutonomyMode,
@@ -31,7 +34,7 @@ _RISK_HIGH_TOKENS = frozenset({
     "write", "move", "copy", "install", "network", "wifi", "bluetooth",
     "volume", "brightness", "submit", "push", "reset", "shell", "powershell",
     "execute", "start", "system",
-    "close", "clipboard", "type",
+    "close", "clipboard", "type", "paste", "cut",
 })
 _RISK_MEDIUM_TOKENS = frozenset({
     "git", "browser", "web", "file", "filesystem", "calendar", "reminder",
@@ -99,6 +102,8 @@ _APPROVAL_GATED_CAPABILITIES = frozenset({
     "pc.clipboard.write",
     "pc.clipboard.clear",
     "pc.input.type",
+    "pc.input.paste",
+    "pc.input.cut",
     "pc.input.key_destructive",
     "pc.folder.create",
     "pc.file.create",
@@ -135,6 +140,10 @@ ONCE_GRANT_TTL_SECONDS = 90.0
 # them. That is the rule "no task-level broad grant may silently allow a future
 # shutdown" -- approving one restart cannot become approving restarts for the
 # rest of the task, and the same holds for every recycle.
+#
+# Paste and cut are here for that consequence, not for their risk (HIGH): the
+# target of a grant names the window, never what is on the clipboard or what is
+# selected, and by the next time that is something else.
 _CRITICAL_CAPABILITIES = frozenset({
     "filesystem.delete",
     "process.kill",
@@ -146,6 +155,8 @@ _CRITICAL_CAPABILITIES = frozenset({
     "pc.power.restart",
     "pc.power.shutdown",
     "pc.session.logoff",
+    "pc.input.paste",
+    "pc.input.cut",
 })
 
 # Keys whose effect destroys the user's content rather than moving a cursor.
@@ -153,6 +164,19 @@ _CRITICAL_CAPABILITIES = frozenset({
 # duplicated here rather than imported so the security core never depends on
 # the Windows layer, and tests/test_pc_control_v2.py asserts the two agree.
 _DESTRUCTIVE_KEYS = frozenset({"delete", "backspace"})
+
+# Shortcuts that change what is in the window, each with a capability of its
+# own that always asks. The same rule as above: the source of truth for what a
+# shortcut sends is core.pc_control.keyboard.HOTKEY_ALLOWLIST, and
+# tests/test_pc_control_v2.py asserts that every chord there that pastes or
+# cuts is here. Every other shortcut is "pc.input.hotkey".
+_GATED_HOTKEYS = {"paste": "pc.input.paste", "cut": "pc.input.cut"}
+
+# Whether the call being evaluated asks even where its rule alone would let it
+# run (PermissionManager.after_outside_content). A context variable and not an
+# attribute: the calls of one round run side by side, and asyncio.to_thread
+# carries it to the thread that evaluates the policy.
+_AFTER_OUTSIDE_CONTENT: ContextVar[bool] = ContextVar("nano_after_outside_content", default=False)
 
 
 class PermissionManager:
@@ -201,7 +225,8 @@ class PermissionManager:
         A few tools mean genuinely different things depending on one argument,
         and collapsing them onto a single capability would gate the dangerous
         case at the safe case's risk level. Pressing Right-Arrow and pressing
-        Delete are the same TOOL and are not the same ACTION.
+        Delete are the same TOOL and are not the same ACTION; the same goes for
+        Ctrl+A and Ctrl+V.
         """
         args = args or {}
         if tool_name == "system_files":
@@ -212,10 +237,29 @@ class PermissionManager:
                 return "filesystem.read"
             return "filesystem.write"
         if tool_name == "pc_input_press_key":
-            if str(args.get("key", "")).strip().lower() in _DESTRUCTIVE_KEYS:
+            if str(args.get("key", "")).strip().casefold() in _DESTRUCTIVE_KEYS:
                 return "pc.input.key_destructive"
             return "pc.input.key"
+        if tool_name == "pc_input_hotkey":
+            chord = str(args.get("hotkey", "")).strip().casefold()
+            return _GATED_HOTKEYS.get(chord, "pc.input.hotkey")
         return self._canonical_capability(tool_name)
+
+    @contextmanager
+    def after_outside_content(self):
+        """Inside this block every action asks, even one its rule lets run.
+
+        Brain opens it around ONE call of a tool in
+        ``guardrails.ASK_AFTER_OUTSIDE_CONTENT`` when the conversation holds
+        something from outside. It can only add the question: what is blocked
+        stays blocked, what already asks still asks once, and the yes is spent
+        on that call.
+        """
+        token = _AFTER_OUTSIDE_CONTENT.set(True)
+        try:
+            yield
+        finally:
+            _AFTER_OUTSIDE_CONTENT.reset(token)
 
     def _resolve_target(self, args: dict | None) -> str | None:
         """The thing a grant binds to, most specific first.
@@ -584,6 +628,8 @@ class PermissionManager:
         evaluation = self.policy_engine.evaluate(policy_name, target=target, scope=scope, arguments=args or {}, context=context, task_id=task_id)
         if evaluation.decision == AuthorityDecision.BLOCKED:
             return PermissionDecision(False, True, evaluation.risk, evaluation.reason, blocked=True)
+        if _AFTER_OUTSIDE_CONTENT.get():
+            return PermissionDecision(False, True, evaluation.risk, evaluation.reason)
         if evaluation.decision == AuthorityDecision.APPROVAL_REQUIRED or policy_name in _APPROVAL_GATED_CAPABILITIES:
             # A one-shot grant must remain pending until confirmation consumes it.
             # Task grants are reusable, but only for their matching task id.
@@ -690,6 +736,11 @@ class PermissionManager:
         prepared = dict(args or {})
         if task_id:
             prepared["_task_id"] = task_id
+        # Tells the card why it asks (core/confirmation.py). Decided here only:
+        # an argument of the call that happens to have this name says nothing.
+        prepared.pop(AFTER_OUTSIDE_CONTENT, None)
+        if _AFTER_OUTSIDE_CONTENT.get():
+            prepared[AFTER_OUTSIDE_CONTENT] = True
 
         decision = self.evaluate(action_name, prepared, task_id=task_id, scope=(context or {}).get("scope"), context=context)
         if decision.blocked:

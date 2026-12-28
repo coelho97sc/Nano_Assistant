@@ -55,6 +55,7 @@ TARGET_REQUIRED_CAPABILITIES = frozenset({
     "financial.transaction",
     "pc.file.recycle", "pc.folder.recycle", "pc.file.move", "pc.file.rename",
     "pc.window.close", "pc.window.batch_close", "pc.input.type",
+    "pc.input.paste", "pc.input.cut",
 })
 
 
@@ -425,7 +426,7 @@ class PolicyEngine:
             "pc.media.control": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Play, pause and skip are reversible transport commands."),
             "pc.display.control": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Brightness is bounded, reversible, and verified against the monitor."),
             "pc.input.key": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "A single navigation key in a named window; destructive keys resolve elsewhere."),
-            "pc.input.hotkey": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "An allow-listed chord sent to a named window."),
+            "pc.input.hotkey": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "An allow-listed chord sent to a named window; pasting and cutting resolve elsewhere."),
             "pc.web.open": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Handing an http(s) address to the user's own browser; NANO does not read the page."),
             "pc.web.search": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Opening a search in the user's own browser."),
             "pc.settings.open": (AuthorityDecision.AUTONOMOUS.value, RiskLevel.MEDIUM, "current_workspace", "Opening an allow-listed page of Windows Settings changes nothing."),
@@ -443,6 +444,8 @@ class PolicyEngine:
             "pc.clipboard.write": (AuthorityDecision.APPROVAL_REQUIRED.value, RiskLevel.HIGH, "system", "Writing replaces whatever the user had copied, and Windows cannot undo that."),
             "pc.clipboard.clear": (AuthorityDecision.APPROVAL_REQUIRED.value, RiskLevel.HIGH, "system", "Clearing discards whatever the user had copied."),
             "pc.input.type": (AuthorityDecision.APPROVAL_REQUIRED.value, RiskLevel.HIGH, "system", "Typing into an application acts as the user; the exact text is shown before it is sent."),
+            "pc.input.paste": (AuthorityDecision.APPROVAL_REQUIRED.value, RiskLevel.HIGH, "system", "Pasting puts whatever was copied into an application, so it is confirmed."),
+            "pc.input.cut": (AuthorityDecision.APPROVAL_REQUIRED.value, RiskLevel.HIGH, "system", "Cutting removes the selection and replaces what was copied, so it is confirmed."),
             "pc.input.key_destructive": (AuthorityDecision.APPROVAL_REQUIRED.value, RiskLevel.HIGH, "system", "Delete and Backspace can remove the user's content, so they are confirmed."),
             "pc.folder.create": (AuthorityDecision.APPROVAL_REQUIRED.value, RiskLevel.HIGH, "explicit_target", "Creating a folder writes to the user's disk."),
             "pc.file.create": (AuthorityDecision.APPROVAL_REQUIRED.value, RiskLevel.HIGH, "explicit_target", "Creating a file writes to the user's disk; only inert text extensions are possible."),
@@ -693,10 +696,13 @@ def _target_is_missing(target: Any) -> bool:
     "window:*" and "file:* -> D:\\x" name nothing the person could have
     meant, so a destructive action must not count them as a target. A real
     title that merely contains "*" ("*Sem título - Bloco de notas") is kept.
+    A shortcut sent to no window ("input:hotkey:paste:desktop") names none.
     """
     text = str(target or "").strip()
     if not text or text == "*":
         return True
+    if text.startswith("input:hotkey:"):
+        return text.split(":", 3)[-1] in ("desktop", "window:*")
     pieces = re.split(r"\s*->\s*", text)
     return any(piece.split(":", 1)[-1].strip() in ("", "*") for piece in pieces)
 

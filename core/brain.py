@@ -52,7 +52,7 @@ from core import attachments
 from core.config import load_config
 from core.local_runtime import choose_model
 from core.plugin_loader import get_all_tools
-from core.guardrails import UNATTENDED_AFTER_TRUSTED_ONLY, GuardrailsEngine
+from core.guardrails import ASK_AFTER_OUTSIDE_CONTENT, UNATTENDED_AFTER_TRUSTED_ONLY, GuardrailsEngine
 from core.memory import MemoryEngine
 from core.model_router import ModelRouter, PrivacyLevel, TaskType
 from core import (capabilities, google_provider, http_tls, mistral_provider, model_selection,
@@ -2562,8 +2562,16 @@ class Brain(TaskChains, ExternalCaution):
                 # arguments on the card are the ones that run, and two
                 # identical calls in one round ask once.
                 refusal = await self._address_refusal(name, args)
-                result = refusal if refusal is not None \
-                    else await self.tool_executor.execute_tool_async(name, args)
+                if refusal is not None:
+                    result = refusal
+                elif name in ASK_AFTER_OUTSIDE_CONTENT and self._saw_external():
+                    # A key, in a conversation that holds something from
+                    # outside: the policy asks about this one, whatever plan it
+                    # belongs to, and a key it already asks about asks once.
+                    with self.tool_executor.permission_manager.after_outside_content():
+                        result = await self.tool_executor.execute_tool_async(name, args)
+                else:
+                    result = await self.tool_executor.execute_tool_async(name, args)
             except Exception:
                 logger.exception("Tool %s lançou uma exceção", name)
                 result = {"ok": False, "error": "tool_exception"}

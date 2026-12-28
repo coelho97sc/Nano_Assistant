@@ -107,6 +107,8 @@ def _backend_keys() -> set[str]:
 
     keys.update(confirmation.ACTION_LABELS.values())
     keys.update(confirmation.SCOPE_LABELS.values())
+    keys.update(confirmation.KEY_LABELS.values())
+    keys.update(confirmation.HOTKEY_LABELS.values())
     keys.add("Esta execução")
     for category in (*capability_catalogue.CATEGORIES, capability_catalogue._OTHER):
         keys.update((category.label, category.hint))

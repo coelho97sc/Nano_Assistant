@@ -55,6 +55,13 @@ UNATTENDED_AFTER_TRUSTED_ONLY: dict[str, str] = {
     "routine_run": "Vou executar uma das tuas rotinas. Confirmas?",
 }
 
+#: Keys act as the person would, in the window they are sent to. While the
+#: conversation holds nothing from outside, the ones that only move around run
+#: without a card; after that every one of them asks, one yes per key. Brain
+#: tells the policy so (PermissionManager.after_outside_content), which is what
+#: keeps a key that always asks (paste, cut, Delete) at a single card.
+ASK_AFTER_OUTSIDE_CONTENT = frozenset({"pc_input_press_key", "pc_input_hotkey"})
+
 #: Tools that send something to an address instead of opening it.
 ADDRESS_SENDERS = frozenset({"iot_command", "phone_notify"})
 

@@ -272,6 +272,15 @@ Precisa de um modelo com ferramentas (Groq/Gemini/Mistral, ou o local).
 - [ ] 137. **Erro calmo.** Se uma resposta falhar, aparece um cartão dentro da conversa, sem faixa vermelha de um lado ao outro da janela, com um só botão. Carrega em **Tentar de novo**: a mesma pergunta é feita outra vez. Sem internet (modo **CLOUD**), a explicação vem na própria resposta e o botão **Tentar de novo** está por baixo dela.
 - [ ] 138. **Inglês e letra grande.** Muda a língua para inglês e repete o 134 (**Denied**). Põe o Windows a 150% e confirma que nenhum texto dos cartões fica cortado.
 
+### Teclas e atalhos com autorização (2026-12-28)
+- [ ] 140. **Colar pergunta sempre.** Copia uma frase qualquer, abre o Bloco de notas e pede `cola no Bloco de notas`. Aparece um cartão **COLAR (CTRL+V)** a dizer que cola o que está na área de transferência, com o programa e o título da janela. (Se o cartão só mostrar o nome que disseste, o NANO ainda não sabe qual é a janela: não cola nada e volta a perguntar.) Recusa: o Bloco de notas fica vazio. Pede outra vez e autoriza: a frase aparece **uma** vez.
+- [ ] 141. **Cortar também.** Seleciona uma palavra no Bloco de notas e pede `corta o que está selecionado no Bloco de notas`. Aparece **CORTAR (CTRL+X)**. Recusa: a palavra continua lá.
+- [ ] 142. **Sem cartões a mais.** Numa **Nova conversa** pede `carrega na seta para baixo no Bloco de notas`. Não pergunta nada.
+- [ ] 143. **Depois de ler uma página, pergunta.** Na mesma conversa pede `lê esta página: https://pt.wikipedia.org/wiki/Porto` e depois `carrega na seta para baixo no Bloco de notas`. Agora aparece **CARREGAR NUMA TECLA: SETA PARA BAIXO**, a dizer que a conversa tem conteúdo de fora. Autoriza e pede o mesmo outra vez: volta a perguntar.
+- [ ] 144. **Sem resposta é não.** Repete o 143 e não respondas durante um minuto. O cartão desaparece e nenhuma tecla é enviada.
+- [ ] 145. **Num plano.** Numa **Nova conversa** pede `abre o Bloco de notas e cola lá o que copiei`. Mesmo que o NANO mostre um plano e tu digas que sim, o colar tem o seu próprio cartão.
+- [ ] 146. **No telemóvel e em inglês.** Com o telemóvel ligado, repete o 140 a partir dele: o cartão do telemóvel mostra a ação, a janela e a frase sobre a área de transferência. Muda a língua para inglês: lê-se **PASTE (CTRL+V)**.
+
 ---
 
 ## O que já sabemos que ainda não está perfeito
