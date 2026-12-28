@@ -167,6 +167,24 @@ jobs:
         working-directory: electron
         run: npm test
 
+  # The rule that protects main requires a check called exactly "Electron tests".
+  # Since the job above became a matrix it reports one name per system and that
+  # name stopped existing, so the rule could never be met. This reports it again:
+  # green only when BOTH systems passed; failed, cancelled or skipped is red.
+  electron-required:
+    name: Electron tests
+    runs-on: ubuntu-latest
+    needs: electron
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - name: Both systems passed
+        env:
+          RESULT: ${{ needs.electron.result }}
+        run: |
+          echo "Electron tests (ubuntu-latest and windows-latest): $RESULT"
+          test "$RESULT" = "success"
+
   # --------------------------------------------------- the shipped UI, driven
   # The 57 tests that load the PRODUCTION bundle into Electron's own Chromium
   # and measure what a user would see. They ran on one developer's Windows
