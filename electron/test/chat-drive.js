@@ -775,12 +775,16 @@ app.whenReady().then(async () => {
                    meta: { unanswered: true }, rate_limit: { provider: 'groq', wait_seconds: 30 } });
       await sleep(300);
       const banner = (q('.rate-limit')?.textContent || '').replace(/\s+/g, ' ');
+      ok('an answer that only says why there is none offers to try again, in words',
+         offers().join('|') === 'Tentar de novo', offers().join(' | '));
       ok('the rate limit says its wait once', (banner.match(/~\s*\d+\s*s/g) || []).length === 1, banner);
 
       /* No AI service at all: the way out is Settings, offered once. */
       ROUTE = { provider: null, usable: false };
       ok('without an AI service the chat offers to set one up',
          !!await waitFor(() => q('.setup-notice'), 14000), '');
+      ok('without an AI service, trying again is not offered beside Settings',
+         offers().join('|') === 'Configurar IA', offers().join(' | '));
       start('m11', 'sem serviço de IA');
       await sleep(150);
       fail('m11', { code: 'processing_error', detail: 'Ocorreu um erro ao processar o teu pedido.' });

@@ -72,7 +72,7 @@ def _passed(report: dict, needle: str) -> None:
 #: to 78 was observed while the harness reported itself green. Every one of
 #: those preconditions is now its own named step, so a miss is a failure; this
 #: floor is the second lock, catching a whole section going missing at once.
-MINIMUM_CHAT_STEPS = 132
+MINIMUM_CHAT_STEPS = 134
 
 
 def test_the_real_chat_view_passes_every_driven_step(chat_report):
@@ -342,6 +342,8 @@ def test_an_action_stays_on_the_turn_that_made_it(chat_report):
 
 def test_an_error_offers_one_thing_to_do(chat_report):
     _passed(chat_report, "a failed answer offers one thing to do, in words")
+    _passed(chat_report, "an answer that only says why there is none offers to try again, in words")
+    _passed(chat_report, "without an AI service, trying again is not offered beside Settings")
     _passed(chat_report, "the way out of an error is reached with the keyboard")
     _passed(chat_report, "pressing it asks the same question again")
     _passed(chat_report, "with the engine gone, the one thing to do is to reload")

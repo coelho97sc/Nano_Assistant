@@ -1103,7 +1103,7 @@ kbd {
 /* The actions row sits UNDER the turn, where every chat app puts it. It
    appears with the pointer and with keyboard focus; the latest answer keeps it
    visible (pinned), and where there is no hover at all it is always visible. */
-.msg__actions { display: flex; gap: 2px; margin: var(--sp-2) 0 0 -6px; opacity: 0; transition: opacity var(--transition); }
+.msg__actions { display: flex; align-items: center; gap: 2px; margin: var(--sp-2) 0 0 -6px; opacity: 0; transition: opacity var(--transition); }
 .msg:hover .msg__actions, .msg__actions:focus-within, .msg__actions--pinned { opacity: 1; }
 @media (hover: none) { .msg__actions { opacity: 1; } }
 

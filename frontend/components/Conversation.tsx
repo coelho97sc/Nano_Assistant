@@ -1105,12 +1105,15 @@ function MessageBubble({
               <Icon name="edit" size={15} />
             </button>
           )}
-          {onRetry && !failure && (
+          {/* An answer that only says why there is none (no internet, a spent
+              quota) offers it in words -- unless no AI service can answer,
+              when the notice above the composer leads to Settings. */}
+          {onRetry && !failure && (!failed ? (
             <button type="button" className="msg__action" onClick={onRetry}
                     aria-label={t("Tentar de novo")} title={t("Tentar de novo")}>
               <Icon name="refresh" size={15} />
             </button>
-          )}
+          ) : !onSetup && <Button size="sm" onClick={onRetry}>{t("Tentar de novo")}</Button>)}
         </div>
       )}
 
