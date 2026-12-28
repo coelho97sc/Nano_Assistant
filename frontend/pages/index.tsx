@@ -36,8 +36,8 @@ import { BRAND_NAME } from "../lib/brand";
 import FirstRunGuide from "../components/FirstRunGuide";
 import DiagnosticsPanel from "../components/DiagnosticsPanel";
 import {
-  Composer, Conversation, Message, SidePanel, ToolEvent, cleanAssistantText, refreshRecallTitles, wentWrong,
-  type PanelDoc, type NoticeAction, type NoticeInfo,
+  Composer, Conversation, Message, SidePanel, ToolEvent, cleanAssistantText, refreshRecallTitles, settleTools,
+  turnWords, wentWrong, type Failure, type PanelDoc, type NoticeAction, type NoticeInfo,
 } from "../components/Conversation";
 import {
   ActivityPage, AgentsPage, IntegrationsPage,
@@ -62,7 +62,7 @@ import { useIsDesktop } from "../lib/desktop";
 import { APP_VERSION } from "../lib/version";
 import { locale, normaliseLocale, reloadInLocale, t } from "../lib/i18n";
 import { toPayload, type PendingFile } from "../lib/attachments";
-import { nameToolsIn, toolName, toolRunning } from "../lib/toolNames";
+import { nameToolsIn, toolRunning } from "../lib/toolNames";
 
 
 export interface ConfirmRequest {
@@ -97,6 +97,24 @@ function friendlyStatus(raw: string): string {
   // A long sentence is an explanation, not a status. The details panel has it.
   return clean.length > 80 ? "" : nameToolsIn(clean);
 }
+
+/**
+ * Why a turn has no answer, for the person. The backend's `detail` is a
+ * sentence; its codes ("processing_error") are for the log and never shown.
+ */
+const noAnswer = (detail?: unknown): Failure => ({
+  title: t("Não foi possível responder"),
+  detail: String(detail ?? "").trim() || t("O NANO não conseguiu acabar esta resposta."),
+});
+
+/** A message that never became a turn: no ACK at all, or one that said no. */
+const notSent = (ack: { error?: string } | null | undefined): Failure => ack == null
+  ? { title: t("Sem resposta do motor do NANO"),
+      detail: t("A ligação caiu ou expirou. Recarrega para voltar a ligar."), reload: true }
+  : { title: t("A mensagem não foi aceite"),
+      detail: /attachment|pdf|image/.test(ack.error ?? "")
+        ? t("O NANO não conseguiu ler um dos ficheiros. Se tentares de novo, a mensagem segue sem ficheiros.")
+        : t("O NANO não a conseguiu começar a tratar.") };
 
 /**
  * Whether the window matches a width query -- narrow enough that the sidebar
@@ -507,32 +525,29 @@ export default function Home() {
       });
     }, "on_stream_start");
 
-    expose((_msgId: string, text: string) => {
+    expose((msgId: string, text: string) => {
       // Tool activity arrives as a status line. Turn it into readable tool
-      // cards rather than showing the raw backend string.
-      const match = /⚙️\s*(.+?)\.\.\./.exec(text);
+      // cards rather than showing the raw backend string. "⚙️ 2/5 · label" is
+      // a step of a plan, not an action: it stays a line of text.
+      const match = /^\s*⚙️(?!\s*\d+\/\d+ · )\s*(.+?)\.{3}\s*$/.exec(text);
       if (match) {
         const names = match[1].split(",").map((name) => name.trim()).filter(Boolean);
         // The step's card says what is happening. Repeating it on the line
         // under the answer said the same action twice.
         setStatus("");
-        setMessages((prev) => {
-          const next = [...prev];
-          for (let i = next.length - 1; i >= 0; i -= 1) {
-            if (next[i].role === "assistant") {
-              const existing = next[i].tools ?? [];
-              const merged: ToolEvent[] = [...existing];
-              for (const name of names) {
-                if (!merged.some((tool) => tool.name === name)) {
-                  merged.push({ name, state: "running", summary: toolRunning(name) });
-                }
-              }
-              next[i] = { ...next[i], tools: merged };
-              break;
+        // On THIS turn's bubble, never on whatever is last on the screen: NANO
+        // may have said something by itself meanwhile (a reminder, a meeting),
+        // and a card there would never hear how its action ended.
+        setMessages((prev) => prev.map((m) => {
+          if (m.id !== msgId) return m;
+          const merged: ToolEvent[] = [...(m.tools ?? [])];
+          for (const name of names) {
+            if (!merged.some((tool) => tool.name === name)) {
+              merged.push({ name, state: "running", summary: toolRunning(name) });
             }
           }
-          return next;
-        });
+          return { ...m, tools: merged };
+        }));
       } else {
         setStatus(friendlyStatus(text));
       }
@@ -552,7 +567,8 @@ export default function Home() {
         // question asked in one conversation into the transcript of whichever
         // conversation the user had switched to.
         if (!prev.some((m) => m.id === msgId)) return prev;
-        return prev.map((m) => (m.id === msgId ? { ...m, content: m.content + chunk, streaming: true } : m));
+        return prev.map((m) => (m.id === msgId
+          ? { ...m, content: m.content + chunk, streaming: true, error: false, failure: undefined } : m));
       });
     }, "on_stream_chunk");
 
@@ -560,22 +576,24 @@ export default function Home() {
       setThinking(false);
       setListening(false);
       setStatus("");
-      const text = final?.text ?? final?.error;
+      const failed = final?.ok === false;
       const userId = userMessageId(msgId);
       setMessages((prev) => prev.map((m) => {
         // A PDF is read inside the turn, so only now is it known whether it
         // was cut; the question's bubble shows it like a cut text file.
         if (m.id === userId && Array.isArray(final?.attachments)) return { ...m, attachments: final.attachments };
         if (m.id !== msgId) return m;
-        const tools = (m.tools ?? []).map((tool) => tool.state === "running" ? { ...tool, state: "ok" as const, summary: toolName(tool.name) } : tool);
         return {
           ...m,
-          content: text ?? m.content,
+          // A broken turn's `text` is the reason, not an answer: it goes under
+          // what had already been written instead of replacing it.
+          content: failed ? m.content : final?.text ?? m.content,
           streaming: false,
-          error: final?.ok === false,
+          error: failed,
+          failure: failed ? noAnswer(final?.text || m.failure?.detail) : undefined,
           // Safe per-response diagnostics (provider, model, tokens, latency).
           meta: final?.meta ?? m.meta,
-          tools,
+          tools: settleTools(m.tools, final?.actions),
           // An ambiguous PC target: the candidates become buttons.
           clarification: final?.clarification ?? undefined,
         };
@@ -592,10 +610,9 @@ export default function Home() {
       setThinking(false);
       setStatus("");
       setMessages((prev) => prev.map((m) => m.id === msgId
-        ? { ...m, streaming: false, error: true,
-            content: m.content || t("**Não foi possível responder.** {0}", { 0: error?.detail ?? error?.code ?? "" }) }
+        ? { ...m, streaming: false, error: true, failure: noAnswer(error?.detail), tools: settleTools(m.tools) }
         : m));
-      if (!answerOnScreen(msgId)) notify(t("Erro ao responder"), "error");
+      if (!answerOnScreen(msgId)) notify(t("Não foi possível responder"), "error");
     }, "on_stream_error");
 
     // Rate limiting is a state with a known wait, not a generic error.
@@ -767,13 +784,9 @@ export default function Home() {
       setThinking(false);
       setStatus("");
       const transportDown = ack === null || ack === undefined;
-      const answer = transportDown
-        ? t("**Sem resposta do motor do NANO.** A ligação ao backend caiu ou expirou. Confirma que a janela do NANO continua aberta e recarrega a página.")
-        : t("**O pedido não foi aceite.** {0}.", { 0: ack?.error ?? t("motivo desconhecido") });
       if (!answerOnScreen(msgId)) notify(transportDown ? t("Motor offline") : t("Pedido recusado"), "error");
       setMessages((prev) => prev.map((m) => m.id === msgId
-        ? { ...m, content: answer, streaming: false, error: true,
-            tools: (m.tools ?? []).map((tool) => tool.state === "running" ? { ...tool, state: "ok" as const, summary: toolName(tool.name) } : tool) }
+        ? { ...m, streaming: false, error: true, failure: notSent(ack), tools: settleTools(m.tools) }
         : m.id === userMessageId(msgId) ? { ...m, unsent: true } : m));
     });
   }, [input, pendingFiles, thinking, ready, notify]);
@@ -844,10 +857,7 @@ export default function Home() {
       setStatus("");
       if (!answerOnScreen(msgId)) notify(t("Não foi possível tentar de novo"), "error");
       setMessages((prev) => prev.map((m) => m.id === msgId
-        ? { ...m, streaming: false, error: true,
-            content: ack == null
-              ? t("**Sem resposta do motor do NANO.** Recarrega a página e tenta outra vez.")
-              : t("**O pedido não foi aceite.** {0}.", { 0: ack?.error ?? t("motivo desconhecido") }) }
+        ? { ...m, streaming: false, error: true, failure: notSent(ack) }
         // Whatever the backend took back, this question is not on disk now.
         : m.id === userMessageId(msgId) ? { ...m, unsent: true } : m));
     });
@@ -1046,8 +1056,8 @@ export default function Home() {
 
   const copyConversation = useCallback(async () => {
     const text = messages
-      .filter((m) => m.content.trim())
-      .map((m) => `${m.role === "user" ? t("Tu") : "NANO"}: ${m.content}`)
+      .filter((m) => turnWords(m))
+      .map((m) => `${m.role === "user" ? t("Tu") : "NANO"}: ${turnWords(m)}`)
       .join("\n\n");
     if (!text) { notify(t("Não há nada para copiar")); return; }
     try {
@@ -1285,7 +1295,7 @@ export default function Home() {
   const voiceLast = useMemo(() => {
     const question = [...messages].reverse().find((m) => m.role === "user")?.content;
     const last = messages[messages.length - 1];
-    const raw = last?.role === "assistant" && !last.streaming ? cleanAssistantText(last.content) : "";
+    const raw = last?.role === "assistant" && !last.streaming ? cleanAssistantText(turnWords(last)) : "";
     const answer = raw.replace(/```[\s\S]*?```/g, "").replace(/[*_`#>|]/g, "").replace(/[-:]{3,}/g, "").replace(/\s+/g, " ").trim();
     return { question, answer: answer.length > 600 ? `${answer.slice(0, 600)}…` : answer,
              failed: last?.role === "assistant" && !last.streaming && wentWrong(last) };
@@ -1664,6 +1674,7 @@ export default function Home() {
                       userName={userName} connecting={!ready && !gaveUp}
                       advanced={advancedMode}
                       onRetry={() => rerunLastTurn()}
+                      onSetup={providers?.route?.usable === false ? () => openSettingsSection("ai") : undefined}
                       onEdit={(text) => rerunLastTurn(text)}
                       onChoose={(reply) => sendMessage(reply)}
                       onOpenPanel={setPanelDoc}
@@ -1678,11 +1689,14 @@ export default function Home() {
                   {!showFirstRun && rateLimit && (
                     <div className="chat-notice rate-limit" role="status">
                       <span>
-                        <strong>{rateLimitProvider}:</strong> {rateLimit.message}{" "}{t("Tenta de novo dentro de ~{0} s.", { 0: rateLimit.waitSeconds })}
+                        {/* Not the backend's sentence: it carries the seconds of
+                            the moment it was sent, beside a countdown. */}
+                        <strong>{rateLimitProvider}:</strong> {t("Limite temporário atingido.")}{" "}{t("Tenta de novo dentro de ~{0} s.", { 0: rateLimit.waitSeconds })}
                       </span>
                     </div>
                   )}
-                  {!showFirstRun && providers?.route?.usable === false && (
+                  {/* A turn that just failed offers this same button itself. */}
+                  {!showFirstRun && providers?.route?.usable === false && !lastShown?.failure && (
                     <div className="chat-notice setup-notice" role="status">
                       <span>{t("Configura um serviço de IA na nuvem ou um modelo local para conversar.")}</span>
                       {/* Primary: with no provider this is the ONE action that

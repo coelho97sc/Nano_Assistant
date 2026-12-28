@@ -72,7 +72,7 @@ def _passed(report: dict, needle: str) -> None:
 #: to 78 was observed while the harness reported itself green. Every one of
 #: those preconditions is now its own named step, so a miss is a failure; this
 #: floor is the second lock, catching a whole section going missing at once.
-MINIMUM_CHAT_STEPS = 100
+MINIMUM_CHAT_STEPS = 134
 
 
 def test_the_real_chat_view_passes_every_driven_step(chat_report):
@@ -309,6 +309,61 @@ def test_an_error_is_said_once(chat_report):
     _passed(chat_report, "an error written in the conversation is not repeated in a toast")
     _passed(chat_report, "a rate limit announced by its banner is not repeated in a toast")
     _passed(chat_report, "an error in a conversation that is out of sight still raises a toast")
+
+
+def test_each_action_shows_how_it_really_ended(chat_report):
+    """Every card turned into a tick when the answer ended, over an action the
+    person had refused or that had failed."""
+    _passed(chat_report, "an action that worked says so")
+    _passed(chat_report, 'an action the person refused says "Recusada"')
+    _passed(chat_report, "an action NANO never does says it was blocked")
+    _passed(chat_report, 'that was stopped, says "Cancelada"')
+    _passed(chat_report, "an ambiguous target is not announced as a failure or as done")
+    _passed(chat_report, "only what worked has a tick")
+    _passed(chat_report, "every ending differs by icon and by words")
+
+
+def test_an_action_that_ran_twice_does_not_hide_its_failure(chat_report):
+    _passed(chat_report, "an action that ran twice does not hide the time it failed")
+
+
+def test_an_ending_nobody_reported_is_never_success(chat_report):
+    _passed(chat_report, "an action the engine said nothing about is not shown as done")
+    _passed(chat_report, "a word this window does not know is not shown as done either")
+    _passed(chat_report, "when the answer breaks, no action is left running or ticked")
+    _passed(chat_report, "what did run before the answer broke is still told")
+
+
+def test_an_action_stays_on_the_turn_that_made_it(chat_report):
+    """A notice NANO said meanwhile took the cards, which then spun for ever."""
+    _passed(chat_report, "a step of a running turn never lands on a message NANO said meanwhile")
+    _passed(chat_report, "a step of a plan is not turned into an action of its own")
+
+
+def test_an_error_offers_one_thing_to_do(chat_report):
+    _passed(chat_report, "a failed answer offers one thing to do, in words")
+    _passed(chat_report, "an answer that only says why there is none offers to try again, in words")
+    _passed(chat_report, "without an AI service, trying again is not offered beside Settings")
+    _passed(chat_report, "the way out of an error is reached with the keyboard")
+    _passed(chat_report, "pressing it asks the same question again")
+    _passed(chat_report, "with the engine gone, the one thing to do is to reload")
+    _passed(chat_report, "an error for want of an AI service leads to Settings, and only there")
+    _passed(chat_report, "and it opens the AI settings")
+
+
+def test_an_error_is_quiet_and_keeps_what_was_written(chat_report):
+    _passed(chat_report, "the error stays inside the reading column")
+    _passed(chat_report, "a half-written answer that breaks keeps what was already written")
+    _passed(chat_report, "the error is said once")
+
+
+def test_no_internal_code_is_read_by_the_person(chat_report):
+    _passed(chat_report, "an internal code is never what the person reads")
+    _passed(chat_report, "a message NANO did not take says so, without a code")
+
+
+def test_the_rate_limit_says_its_wait_once(chat_report):
+    _passed(chat_report, "the rate limit says its wait once")
 
 
 def test_an_error_under_the_voice_mode_is_not_lost(chat_report):

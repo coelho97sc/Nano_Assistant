@@ -41,7 +41,10 @@ so the UI maps a known set of tokens to sentences instead of guessing.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+
+from core import task_runner
 
 #: Every fallback/failure reason the UI may be asked to explain.
 #:
@@ -149,6 +152,85 @@ _SCALAR_KEYS: tuple[str, ...] = (
 #: google -> groq -> ollama, so three is the real ceiling; the bound exists so
 #: a future routing loop cannot write an unbounded list into every row.
 MAX_ATTEMPTS = 4
+
+
+#: How ONE action of a turn ended, as the window may say it. A closed set of
+#: words, and the only thing about an action's result that leaves the engine:
+#: never its arguments, a path, or the error a tool or a provider returned.
+#:
+#: ``refused`` is a no the PERSON gave; ``blocked`` is NANO's own rules, where
+#: nobody was asked; ``cancelled`` is an approval nobody answered, the
+#: emergency stop, or a call cut short. Saying "refused" for the last two would
+#: put a decision in the person's mouth. ``choice`` is an ambiguous target:
+#: nothing was done and NANO asks which one was meant.
+ACTION_ENDINGS: tuple[str, ...] = ("ok", "failed", "refused", "blocked", "cancelled", "choice")
+
+#: A bound, not a real limit: a turn makes at most eight rounds of calls.
+MAX_ACTIONS = 60
+
+#: Result codes of a call NANO's own rules stopped before it did anything.
+_BLOCKED_CODES = frozenset({"blocked", "unsupported_capability", "address_too_long"})
+
+
+def action_ending(result: Any, *, answer: str | None = None, stopped: bool = False) -> str:
+    """One of :data:`ACTION_ENDINGS` for what one tool call returned.
+
+    ``answer`` is what became of the approval the call asked for: ``"no"`` when
+    the person refused, ``"none"`` when it ended without a no (nobody answered,
+    or the emergency stop overtook it), None when nothing was asked.
+    ``stopped`` is whether the emergency stop is on.
+    """
+    if isinstance(result, BaseException):
+        return "cancelled" if isinstance(result, asyncio.CancelledError) else "failed"
+    if task_runner.succeeded(result):
+        return "ok"
+    code = task_runner.failure_code(result)
+    if code == "ambiguous":
+        return "choice"
+    if task_runner.is_denied(code):
+        if answer == "no":
+            return "refused"
+        if answer is None and not stopped and code == "permission_denied":
+            return "blocked"
+        return "cancelled"
+    if code == "declined":                 # the phone's camera: a no given on the phone
+        return "refused"
+    if code == "tool_cancelled":
+        return "cancelled"
+    return "blocked" if code in _BLOCKED_CODES else "failed"
+
+
+def steps_ending(steps: Any, endings: Any) -> str:
+    """The ending of a plan or routine: ``ok`` only when every step was.
+
+    ``endings`` are the words of the calls its steps made. A step that failed
+    makes the whole one ``failed``; when every step that is missing was refused,
+    blocked or cancelled, the last of those words says it better.
+    """
+    missing = [step for step in steps or [] if isinstance(step, dict) and not step.get("ok")]
+    if not missing:
+        return "ok"
+    if any(step.get("status") not in ("denied", "cancelled") for step in missing):
+        return "failed"
+    said = [word for word in endings if word in ("refused", "blocked", "cancelled")]
+    return said[-1] if said else "cancelled"
+
+
+def actions_for_window(actions: Any) -> list[dict[str, str]]:
+    """The endings of a turn's actions, in order, as ``on_stream_end`` carries them.
+
+    Rebuilt from two known fields, so nothing else a caller put there can
+    travel. The name is the one the turn's status line already announced; the
+    window matches its cards by it.
+    """
+    shaped = []
+    for entry in actions if isinstance(actions, (list, tuple)) else ():
+        if not isinstance(entry, dict):
+            continue
+        name, ending = str(entry.get("name") or ""), entry.get("ending")
+        if name and ending in ACTION_ENDINGS:
+            shaped.append({"name": name, "ending": str(ending)})
+    return shaped[:MAX_ACTIONS]
 
 
 def _attempt(entry: Any) -> dict | None:
@@ -283,9 +365,13 @@ def for_message(meta: Any) -> dict[str, Any]:
 
 
 __all__ = [
+    "ACTION_ENDINGS",
     "MAX_ATTEMPTS",
     "REASON_CATEGORIES",
+    "action_ending",
+    "actions_for_window",
     "for_message",
     "reason_category",
+    "steps_ending",
     "went_unanswered",
 ]
