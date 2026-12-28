@@ -40,10 +40,10 @@ function waitForHttp(port, timeoutMs = 45000, { alive = () => true, intervalMs =
       if (request) request.destroy();
       if (error) reject(error); else resolve();
     };
-    const deadline = setTimeout(() => finish(new Error('A interface do Nano não ficou disponível a tempo.')), timeoutMs);
+    const deadline = setTimeout(() => finish(new Error('A interface do NANO não ficou disponível a tempo.')), timeoutMs);
     const attempt = () => {
       if (finished) return;
-      if (!alive()) { finish(new Error('O motor do Nano parou durante o arranque.')); return; }
+      if (!alive()) { finish(new Error('O motor do NANO parou durante o arranque.')); return; }
       let scheduled = false;
       const again = () => {
         if (finished || scheduled) return;

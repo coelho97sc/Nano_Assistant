@@ -1,7 +1,7 @@
-# Nano 0.4.0-beta.3 — guia da Beta
+# Nano 0.4.0-beta.4 — guia da Beta
 
 Esta é uma Beta pública para Windows x64. O instalador
-principal é `Nano-Setup-0.4.0-beta.3-x64.exe` (NSIS, por utilizador). O MSI é
+principal é `Nano-Setup-0.4.0-beta.4-x64.exe` (NSIS, por utilizador). O MSI é
 compilado para validação, mas não é publicado nesta Beta. Python e a interface já vão
 incluídos; o utilizador não precisa de instalar Python, Node.js ou npm.
 
@@ -29,7 +29,7 @@ NANO atualiza-se sozinho quando sai uma versão nova (ver `docs/UPDATES.md`).
    voz se não estiver pronta. A wake phrase começa desligada.
 
 O guia pode ser reaberto em **Definições → Sobre**. Fechar a janela esconde-a
-no tabuleiro; escolhe **Sair do Nano** no tabuleiro para encerrar completamente.
+no tabuleiro; escolhe **Sair do NANO** no tabuleiro para encerrar completamente.
 
 ## Dados e privacidade
 
@@ -43,9 +43,9 @@ As chaves são protegidas por DPAPI no Windows. Uma falha de encriptação imped
 a gravação. O guia não ativa serviços nem concede permissões de PC Control.
 Ações sensíveis mantêm a cadeia política → permissão → executor → ferramenta.
 
-Cloud envia mensagens e contexto ao provedor usado. Local mantém a inferência
-no Ollama, mas respostas faladas usam Microsoft Edge TTS e enviam o texto a
-ler. Não existe envio automático de diagnósticos. Consulta [PRIVACY.md](../PRIVACY.md).
+Cloud envia mensagens e contexto ao provedor usado, e as respostas faladas usam
+Microsoft Edge TTS, que recebe o texto a ler. Local mantém a inferência no
+Ollama e só fala com as vozes do PC (a offline, se instalada, e a do Windows). Não existe envio automático de diagnósticos. Consulta [PRIVACY.md](../PRIVACY.md).
 
 ## Problemas comuns
 
@@ -56,7 +56,7 @@ ler. Não existe envio automático de diagnósticos. Consulta [PRIVACY.md](../PR
 | Ollama ausente ou sem modelo | Instala/inicia o Ollama e descarrega um modelo, ou configura cloud |
 | Voz indisponível | Usa texto; verifica dependências opcionais, dispositivo e permissões do Windows |
 | Arranque falhou | Fecha outras instâncias, verifica espaço e acesso à pasta de dados; reinstala a mesma versão se necessário |
-| Motor parou | Usa Reiniciar o Nano no tabuleiro ou sai e volta a abrir |
+| Motor parou | Usa Reiniciar o NANO no tabuleiro ou sai e volta a abrir |
 | Interface não carrega | Após duas tentativas automáticas, escolhe tentar novamente ou sair |
 
 **Sobre → Copiar diagnóstico** prepara apenas versão, plataforma, arquitetura,

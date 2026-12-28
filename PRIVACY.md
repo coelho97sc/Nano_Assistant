@@ -4,12 +4,14 @@ What Nano stores, where it stores it, and what leaves your computer.
 
 This is project documentation describing the behaviour of the code in this
 repository. It is **not a legal privacy policy** and not a substitute for
-professional legal advice for a commercial or public deployment. It also
-describes `main`, not a released version — there is no released version.
+professional legal advice for a commercial or public deployment. It
+describes `main`; the public Betas on the releases page follow it, and a
+change lands here in the same commit as the code.
 
 ## The short version
 
-Five kinds of thing leave your computer, and nothing else does:
+These are the things that leave your computer, and nothing else does (the
+full list of services is under [Third parties](#third-parties)):
 
 1. **Your message and the context Nano builds around it**, sent to whichever
    **cloud provider** answers the turn — **Groq**, **Mistral** or
@@ -17,8 +19,9 @@ Five kinds of thing leave your computer, and nothing else does:
 2. **A status probe** to each cloud provider you have configured a key for, in
    AUTO and CLOUD. It carries the key and asks which models the account has. It
    carries no part of your conversation.
-3. **The text Nano speaks aloud**, sent to **Microsoft** — in **every mode,
-   including LOCAL**, whenever spoken replies are on.
+3. **The text Nano speaks aloud**, sent to **Microsoft** (or to ElevenLabs, if
+   you chose it) — in **AUTO** and **CLOUD** modes, whenever spoken replies are
+   on. In **LOCAL** mode only the voices on your PC speak.
 4. **A web page you asked Nano to open, search or read**, fetched from that
    site.
 5. **An update check**: the desktop app downloads one small signed file from
@@ -26,18 +29,26 @@ Five kinds of thing leave your computer, and nothing else does:
    the new installer when there is one. GitHub sees your IP address, as with
    any download; nothing about you, your settings or your conversations is
    sent. Turn it off in **Settings → About → Updates**; see
-   [docs/UPDATES.md](docs/UPDATES.md).
+   [docs/UPDATES.md](docs/UPDATES.md). The phone app does the same check
+   against GitHub.
+6. **Downloads you start yourself**: "Preparar a voz" (the speech pack from
+   PyPI and the speech model from Hugging Face), "Instalar voz offline"
+   (GitHub), and installing a local model (Ollama's registry).
+7. **Features you switch on**: the weather (your city, to Open-Meteo),
+   ElevenLabs (the text to read, with your key), and the phone "away from
+   home" relay (sealed messages it cannot read).
 
 Everything else — your conversation history, your remembered facts, the Second
 Brain, your voice recordings, the transcription of what you said, screenshots,
 the permission audit trail, logs — stays on your machine.
 
-> **The spoken-reply case is the one people get wrong.** "Local mode" means
-> *the model* is local. Nano's text-to-speech uses Microsoft's Edge voice
-> service, so the sentence it is about to read is sent to Microsoft to be turned
-> into audio even when the model itself never touches the network. If you want
-> nothing at all to leave the machine, turn off spoken replies in
-> **Definições → Voz**.
+> **Spoken replies are a second service.** In AUTO and CLOUD, Nano's usual voice
+> is Microsoft's Edge voice, so the sentence it is about to read is sent to
+> Microsoft to be turned into audio. In LOCAL mode this never happens, whatever
+> voice is chosen in Settings: Nano uses the offline voice, if installed, and
+> then the one that comes with Windows. If neither can speak, the reply is only
+> written. (Up to 0.4.0-beta.4, LOCAL mode could still send the text to
+> Microsoft when the offline voice was missing.)
 
 > **A failed attempt still sent your data.** In AUTO, Nano may ask one provider,
 > get a rate-limit or a service error, and finish the turn on the next one. The
@@ -60,7 +71,7 @@ provider goes first. The two settings are independent.
 | --- | --- | --- |
 | Message text and context | **No** | Stays in `127.0.0.1:11434` (Ollama on your machine) |
 | Groq, Mistral, Google | **Never contacted** | Not even for a status probe |
-| Spoken replies (if on) | **Yes** | Microsoft — `speech.platform.bing.com` |
+| Spoken replies (if on) | **No** | The offline voice, if installed, then the Windows voice. Online voices are not used in this mode |
 | Voice recording / transcription | **No** | faster-whisper runs locally |
 | Web search / page fetch, if you ask for one | **Yes** | The site you asked for |
 
@@ -70,8 +81,8 @@ locally instead of probing it, and is covered by a test that asserts the
 credentials are never read.
 
 LOCAL means **the language model is local**. It does not mean absolute network
-silence: spoken replies still reach Microsoft, and a web tool you explicitly
-asked for still reaches the site.
+silence: a web tool you explicitly asked for still reaches the site, and so do
+the update check and the weather, when they are on.
 
 ### CLOUD — your preferred cloud provider only
 
@@ -175,8 +186,10 @@ result.
 **Screen vision and image attachments send a picture.** This is the one place
 where pixels leave the PC, so it follows the provider mode you chose: in LOCAL
 mode only a vision model installed in Ollama is used and nothing leaves the
-computer; in AUTO or CLOUD the picture goes to your cloud provider (Groq,
-Mistral or Google). Seeing the screen is off by default (Definições →
+computer, and no cloud is contacted even to list its models; in CLOUD the
+picture goes to the provider you chose; in AUTO it goes to your preferred
+provider (Groq, Mistral or Google) and, if that one cannot read it, to the next
+one you have a key for. The approval card names them. Seeing the screen is off by default (Definições →
 Privacidade → "Ver o ecrã com IA"), always asks first, never looks at password
 managers or authenticators, and keeps no image. An attached image or PDF is
 turned into text before the question is stored, so the database never holds
@@ -249,6 +262,9 @@ first start).
 | Spoken audio | Temporary file, deleted after playback | Seconds | Automatic |
 | Clipboard | **Never stored** | — | — |
 | Typed-input text (PC Control) | **Never stored** — only a digest reaches the audit trail | — | — |
+| What NANO said by itself (proactivity) | `proactive_gate.json`: silence end, the kinds you turned off, the last 40 decisions (kind, title, shown/kept/not shown, reason, time) — **never the notice text** | Rolling 40 entries | **Yes** — "Apagar todos os dados" |
+| Routines and habit times | `routines.json` (your routines); `suggestions_state.json` (the day and time each protocol was started, last 4 weeks; never what was said) | Rolling | **Yes** — PC → Modos → Rotinas, or "Apagar todos os dados" |
+| Weather cache | `weather_cache.json`: the city you typed, its rounded coordinates and the last forecast | Forecast refreshed every 30 minutes | **Yes** — empty the city, or "Apagar todos os dados" |
 
 ### Notes on specific items
 
@@ -302,7 +318,8 @@ the data directory, where writable. Uninstalling preserves this directory and
 its conversations, memories, settings, encrypted credentials and policies.
 
 **Voice.** Wake-phrase detection and transcription both run locally with
-faster-whisper. There is no cloud speech-to-text path in the code: the runtime
+faster-whisper. There is no cloud speech-to-text path in the PC code (the phone
+app is different: see [The phone app](#the-phone-app-android)): the runtime
 constructs a local provider unconditionally. Audio is written to a unique
 temporary file and deleted immediately after transcription. Recordings are never
 uploaded and never kept. Wake-phrase listening is **off by default**, because it
@@ -315,6 +332,11 @@ means holding the microphone open continuously.
 If you ask Nano to search, open or read a web page, that website — and the
 network path to it — receives an ordinary HTTP request from your machine. This
 is separate from provider traffic and happens in every mode, including LOCAL.
+
+An address can carry data inside it. So once a conversation holds content from
+outside (a page, an attached file, an indexed document), Nano opens or reads an
+address on its own only when you wrote it or a search returned it. For any
+other one it shows you the whole address and waits for your answer.
 
 The page's *extracted text* then becomes a tool result, which means it is sent
 to whichever provider is answering the turn. Browser automation requires the
@@ -392,16 +414,48 @@ model can neither see nor trigger it.
 | **Groq** (`api.groq.com`) | AUTO and CLOUD, when it is asked | Message text and assembled context; separately, a model-list probe |
 | **Mistral** (`api.mistral.ai`) | AUTO and CLOUD, when it is asked | The same |
 | **Google / Gemini** (`generativelanguage.googleapis.com`) | AUTO and CLOUD, when it is asked | The same |
-| **Microsoft** (`speech.platform.bing.com`) | Spoken replies, **any mode** | The text to be read aloud |
+| **Microsoft** (`speech.platform.bing.com`) | Spoken replies in AUTO and CLOUD with the default voice, or when the chosen voice fails. **Never in LOCAL** | The text to be read aloud — including a notice NANO says by itself (the briefing's short spoken version, "Daqui a pouco: …"), unless Definições → Geral → "Dizer os avisos em voz alta" is "Não, só mostrar" |
+| **ElevenLabs** (`api.elevenlabs.io`) | Spoken replies in AUTO and CLOUD, **only** when you chose ElevenLabs and saved your own key | The text to be read aloud, with your key |
+| **GitHub** (`github.com`, release downloads) | Once, when you press "Instalar voz offline"; the update checks of the desktop and phone apps | A normal download of the voice files (checked against a fixed SHA-256), the signed update file and, when there is one, the new installer |
+| **PyPI** (`pypi.org`, `files.pythonhosted.org`) and **Hugging Face** (`huggingface.co`) | Once, when you press "Preparar a voz" (and "Melhor" quality) | Normal downloads of the speech pack (hash-checked) and of the faster-whisper model |
+| **Ollama's registry** (`registry.ollama.ai`) | Only when you press the button that installs a local model | A normal model download, made by Ollama on your PC |
+| **Open-Meteo** (`geocoding-api.open-meteo.com`, `api.open-meteo.com`) | Only with a city typed in Definições → Geral → "Cidade para o tempo", **any mode** | The city name (once), then its coordinates rounded to ~1 km, at most every 30 minutes. No key, no account, nothing about you. `core/weather.py` |
 | **Ollama** | LOCAL, and the AUTO fallback | Message text — but it runs on your machine |
 | **Websites** | Only when you ask Nano to open, search or read one | A normal web request |
-| **NANO's relay** (Cloudflare Workers) | Phone access on, "Away from home" on, and a phone paired or a pairing code on screen | The phone's messages **sealed with AES-256-GCM** with a key only the phone and the PC hold; it cannot read them. It sees the PC's and the phone's IP addresses, message sizes and times. `core/mobile_relay.py`, `relay/` |
+| **NANO's relay** (Cloudflare Workers) | Phone access on, "Away from home" on, and a phone paired or a pairing code on screen | The phone's messages **sealed with AES-256-GCM** with a key only the phone and the PC hold; it cannot read them. It sees the PC's and the phone's IP addresses, message sizes and times. It **stores nothing**: a message exists only while it passes through, and the relay's own logs are switched off (`observability = false`). Cloudflare, as the network, may keep its own short-lived connection logs. `core/mobile_relay.py`, `relay/` |
 
 A provider you have not configured a key for is never contacted, in any mode:
 its status is reported without a network call.
 
 Ollama is listed for completeness: it is a local server, and the request never
 leaves `127.0.0.1`.
+
+## The phone app (Android)
+
+The phone app is a remote for the NANO on your PC. It keeps no conversations of
+its own: it asks the PC, and the PC answers.
+
+| Data | Where it goes |
+| --- | --- |
+| Your messages, agenda, memory and approvals | To **your PC only**, sealed with AES-256-GCM (at home over the Wi-Fi; away from home through NANO's relay, which cannot read them). From the PC on, the same rules as above apply |
+| What you **say** to the microphone | To **Android's own speech recognition** (on most phones, Google's). Depending on the phone and on whether offline speech is installed, the audio may be processed on Google's servers. NANO never receives or keeps the audio, only the words |
+| Answers read aloud | Android's text-to-speech engine, usually on the phone |
+| A photo from the camera | To your PC, sealed. The PC describes it with a local vision model first; otherwise your cloud vision provider sees it, and in AUTO the next one you have a key for if the first cannot (when the PC asks for the photo, the card on the phone names them). The photo is not stored, only the description |
+| The pairing QR | Read by Google's code scanner (Google Play services); the app itself has no camera permission for this |
+| Update check | GitHub, as on the PC |
+| The phone's key | The Android Keystore, excluded from backups |
+
+If you want nothing to reach Google from the phone, type instead of using the
+microphone.
+
+## Questions about your data
+
+NANO has no accounts and its maker receives none of your conversations, memory
+or files: they stay on your PC. The only thing the maker runs that sees
+anything about you is the relay above (IP addresses, sizes and times, nothing
+stored). For a question or a request about that, use the private channel in
+[SECURITY.md](SECURITY.md) ("Report a vulnerability"); a personal address is
+deliberately not published.
 
 ## Verifying this yourself
 

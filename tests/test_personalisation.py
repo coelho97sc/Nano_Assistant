@@ -34,9 +34,9 @@ def _endpoint(name: str, settings):
     return namespace[name]
 
 
-def test_preferences_default_to_the_system_theme_and_no_name(settings):
+def test_preferences_default_to_the_dark_theme_and_no_name(settings):
     assert _endpoint("get_preferences", settings)() == {
-        "theme": "system", "reduceMotion": False, "displayName": "", "advancedMode": False,
+        "theme": "dark", "reduceMotion": False, "displayName": "", "advancedMode": False,
     }
 
 
@@ -64,7 +64,7 @@ def test_bad_preference_values_are_refused(settings, key, value):
 
 def test_developer_pages_are_behind_modo_avancado():
     source = (FRONTEND / "pages" / "index.tsx").read_text(encoding="utf-8")
-    assert 'new Set<ViewId>(["agents", "integrations"])' in source
+    assert 'new Set<ViewId>(["agents", "integrations", "tasks"])' in source
     assert "visibleTabs.map(" in source
 
 

@@ -14,7 +14,7 @@
       errorTitle: 'NANO could not open its interface',
       errorStatus: 'Stopped',
       code: 'Code',
-      hint: 'Use "Restart Nano" in the tray menu, or close NANO and open it again. Your data is kept. The black console window shows the technical details.',
+      hint: 'Use "Restart NANO" in the tray menu, or close NANO and open it again. Your data is kept. The black console window shows the technical details.',
       reasons: {
         frontend_not_rendered: 'The interface files loaded but did not start. They are probably out of date: run NANO_DESKTOP.bat again and it rebuilds them.',
         frontend_load_failed: 'The interface did not load from NANO\'s engine.',
@@ -31,7 +31,7 @@
       errorTitle: 'O NANO não conseguiu abrir a interface',
       errorStatus: 'Parado',
       code: 'Código',
-      hint: 'Usa "Reiniciar o Nano" no menu do tabuleiro, ou fecha o NANO e volta a abri-lo. Os teus dados são preservados. A janela preta da consola mostra os detalhes técnicos.',
+      hint: 'Usa "Reiniciar o NANO" no menu do tabuleiro, ou fecha o NANO e volta a abri-lo. Os teus dados são preservados. A janela preta da consola mostra os detalhes técnicos.',
       reasons: {
         frontend_not_rendered: 'Os ficheiros da interface carregaram mas não arrancaram. Provavelmente estão desatualizados: corre outra vez o NANO_DESKTOP.bat, que os volta a construir.',
         frontend_load_failed: 'A interface não carregou a partir do motor do NANO.',

@@ -45,6 +45,9 @@ ALLOWED_KEYS: frozenset[str] = frozenset({
     "mistral_fast_model",
     "mistral_complex_model",
     "local_model",
+    # A smaller installed model for short answers (greetings, quick
+    # questions); "" means off. Validated against Ollama by main.py.
+    "local_fast_model",
     "wake_phrase_enabled",
     "wake_phrase_allow_nano_only",
     "wake_phrase_cooldown_seconds",
@@ -95,8 +98,22 @@ ALLOWED_KEYS: frozenset[str] = frozenset({
     # personal instructions and the speaking voice.
     "personality_tone", "personality_length", "personality_address",
     "personality_instructions", "tts_voice",
+    # NANO's speaking voice (core/speech_engines.py): engine, offline voice,
+    # ElevenLabs voice and model, and speed. The ElevenLabs KEY is a secret
+    # (core/secret_store.py), never a setting.
+    "tts_engine", "tts_local_voice", "tts_elevenlabs_voice", "tts_elevenlabs_model", "tts_speed",
     # Warnings about this PC itself (core/pc_alerts.py). On by default.
     "pc_alerts_battery", "pc_alerts_disk", "pc_alerts_network", "pc_alerts_downloads",
+    "pc_alerts_memory", "pc_alerts_battery_full", "pc_alerts_uptime",
+    # The filter that keeps proactivity from being annoying (core/notice_gate.py):
+    # how much NANO says by itself, quiet hours, full screen, away, voice.
+    "proactive_level", "proactive_speak", "proactive_quiet_enabled",
+    "proactive_quiet_start", "proactive_quiet_end", "proactive_respect_fullscreen",
+    "proactive_hold_when_away",
+    # Suggestions by context (core/suggestions.py) and the briefing's weather
+    # (core/weather.py, Open-Meteo, only with a city typed in).
+    "proactive_suggestions", "proactive_habits", "proactive_bedtime", "proactive_breaks",
+    "proactive_weather", "weather_city",
 })
 
 _BOOLEAN_KEYS = frozenset({
@@ -107,7 +124,10 @@ _BOOLEAN_KEYS = frozenset({
     "advanced_mode", "screen_text_enabled",
     "screen_vision_enabled", "proactive_briefing", "proactive_event_alerts", "proactive_prep",
     "mobile_access_enabled", "mobile_relay_enabled", "pc_alerts_battery", "pc_alerts_disk", "pc_alerts_network",
-    "pc_alerts_downloads",
+    "pc_alerts_downloads", "pc_alerts_memory", "pc_alerts_battery_full", "pc_alerts_uptime",
+    "proactive_quiet_enabled", "proactive_respect_fullscreen", "proactive_hold_when_away",
+    "proactive_suggestions", "proactive_habits", "proactive_bedtime", "proactive_breaks",
+    "proactive_weather",
 })
 
 
@@ -127,6 +147,9 @@ def _valid_value(key: str, value: Any) -> bool:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             return False
         return 0.4 <= value <= 2.0
+    if key == "local_fast_model":
+        return (isinstance(value, str) and len(value) <= 120
+                and not any(ord(ch) < 32 for ch in value))
     if key == "voice_quality":
         return isinstance(value, str) and value in {"fast", "best"}
     if key == "provider_mode":
@@ -143,11 +166,20 @@ def _valid_value(key: str, value: Any) -> bool:
     if key == "proactive_briefing_time":
         return isinstance(value, str) and len(value) == 5 and value[2] == ":" and \
             value[:2].isdigit() and value[3:].isdigit() and int(value[:2]) < 24 and int(value[3:]) < 60
-    from core import personality
+    from core import notice_gate, personality, speech_engines
 
     verdict = personality.valid_setting(key, value)
     if verdict is not None:
         return verdict
+    verdict = speech_engines.valid_setting(key, value)
+    if verdict is not None:
+        return verdict
+    verdict = notice_gate.valid_setting(key, value)
+    if verdict is not None:
+        return verdict
+    if key == "weather_city":
+        return isinstance(value, str) and len(value.strip()) <= 60 and \
+            not any(ord(ch) < 32 for ch in value)
     if key == "proactive_event_lead_minutes":
         return type(value) is int and value in {5, 10, 15, 30, 60}
     # Model IDs are bounded plain strings, never arbitrary JSON containers.
@@ -241,6 +273,8 @@ def apply_overlay(config: dict[str, Any]) -> dict[str, Any]:
         config["groq_complex_model"] = stored["groq_complex_model"]
     if "local_model" in stored:
         local["model"] = stored["local_model"]
+    if "local_fast_model" in stored:
+        local["fast_model"] = stored["local_fast_model"]
     if "google_fast_model" in stored:
         config["google_fast_model"] = stored["google_fast_model"]
     if "mistral_fast_model" in stored:

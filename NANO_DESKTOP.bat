@@ -156,7 +156,7 @@ echo  ------------------------------------------
 echo   Keep this window open while using Nano.
 echo   Closing the Nano window hides it to the
 echo   system tray so Ctrl+Shift+Space keeps
-echo   working. Use "Sair do Nano" in the tray
+echo   working. Use "Sair do NANO" in the tray
 echo   menu to quit completely.
 echo  ------------------------------------------
 echo.

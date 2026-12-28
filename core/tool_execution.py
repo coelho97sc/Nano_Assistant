@@ -22,9 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote_plus
 
-import httpx
-
-from core import capabilities, plugin_loader
+from core import capabilities, plugin_loader, safe_http
 from core.browser_agent import validate_public_http_url
 from core.execution_scope import (
     PathValidationError,
@@ -50,7 +48,13 @@ class RetryPolicy(str):
 
 # Argument keys that always carry a filesystem target and must be resolved and
 # classified centrally before the handler ever sees them.
-_PATH_ARGUMENT_KEYS = ("path", "destination", "dest", "src", "source", "cwd", "target_path")
+# `folder` is NOT here: it carries known folder NAMES ("Ambiente de Trabalho")
+# that pc_control.files resolves itself, through the same network-path check.
+_PATH_ARGUMENT_KEYS = ("path", "file_path", "destination", "dest", "src", "source", "cwd",
+                       "target_path")
+# Tools that write new CONTENT to a path the model chose. Renaming or moving
+# an existing installer is a different action, gated on its own.
+_CONTENT_WRITING_TOOLS = frozenset({"filesystem.write_file"})
 # Argument keys that always carry a network target.
 _URL_ARGUMENT_KEYS = ("url", "webhook_url", "endpoint")
 
@@ -183,13 +187,11 @@ def _pc_control_target(tool_name: str, args: dict) -> str | None:
 
     # ---------------------------------------------------------------- files
     if tool_name in {"pc_folder_open", "pc_file_open"}:
-        # A real `path` is already preferred by _resolve_target. A known-folder
-        # NAME arrives as `folder` (see the handler for why) and still has to
-        # bind the grant to something specific.
-        if not str(args.get("path") or "").strip():
-            folder = str(args.get("folder") or "").strip()
-            return clamp(f"folder:{folder}") if folder else None
-        return None
+        # A known-folder NAME arrives as `folder` (see the handler for why).
+        # The handler opens `folder` when both are given, so the grant binds
+        # to `folder` too; a lone `path` is already bound by _resolve_target.
+        folder = str(args.get("folder") or "").strip()
+        return clamp(f"folder:{folder}") if folder else None
     if tool_name in {"pc_folder_create", "pc_file_create_text"}:
         parent = str(args.get("folder") or args.get("path") or "").strip()
         name = str(args.get("name") or "").strip()
@@ -250,9 +252,10 @@ def _pc_control_target(tool_name: str, args: dict) -> str | None:
 
 
 #: Plugin tools that legitimately wait longer than a minute. The phone camera
-#: waits up to 90 s for the person to say yes and take the photo, then up to a
-#: minute for the vision model.
-_PLUGIN_TIMEOUTS: dict[str, int] = {"phone_camera_look": 170}
+#: waits up to 90 s for the person to say yes and take the photo. Both looks then
+#: wait for the vision models (core.vision.DESCRIBE_DEADLINE_SECONDS, 90 s) and
+#: for the accounts' model lists before that.
+_PLUGIN_TIMEOUTS: dict[str, int] = {"phone_camera_look": 210, "pc_screen_describe": 120}
 
 
 class ToolExecutor:
@@ -511,6 +514,15 @@ class ToolExecutor:
             scopes.append(target.scope)
             protected = protected or target.protected
             context.setdefault("targets", []).append(target.as_dict())
+            if (name in _CONTENT_WRITING_TOOLS
+                    and target.scope != Scope.CURRENT_WORKSPACE
+                    and _windows_suffix(target.path.name) in _executable_extensions()):
+                # A script or program type OUTSIDE the project folder. Inside
+                # it, the coding helper may write a .py or a .ps1 (with the
+                # usual confirmation); anywhere else such a file is one
+                # double-click away from running, so writing it is refused
+                # before anybody is asked (see PolicyEngine.evaluate).
+                context["executable_outside_workspace"] = True
 
         for key in _URL_ARGUMENT_KEYS:
             value = prepared.get(key)
@@ -588,7 +600,7 @@ class ToolExecutor:
 
         if self.permission_manager.is_emergency_stopped():
             self.permission_manager.log_decision(capability, "deny", risk=tool.get("risk"), task_id=task_id, reason="Emergency stop engaged; execution blocked.", event_name="PermissionDenied")
-            return {"ok": False, "result": self._tool_result(False, "permission_denied", error="Emergency stop active: execution blocked by the Nano Policy Engine.", metadata={"tool": name, "task_id": task_id})}
+            return {"ok": False, "result": self._tool_result(False, "permission_denied", error="Emergency stop active: execution blocked by the NANO Policy Engine.", metadata={"tool": name, "task_id": task_id})}
 
         try:
             prepared, context = self._validate_arguments(name, tool, args)
@@ -767,6 +779,10 @@ class ToolExecutor:
         try:
             output = future.result(timeout=timeout)
         except concurrent.futures.TimeoutError:
+            # Still queued behind other tools? Then it must never start: the
+            # caller is told it failed, and an action carried out minutes
+            # later, after a "falhou", is worse than either outcome.
+            future.cancel()
             return self._failure(name, auth, task_id, start, "tool_timeout")
         except Exception as exc:
             return self._failure(name, auth, task_id, start, str(exc))
@@ -974,7 +990,8 @@ class ToolExecutor:
         ok, error = validate_public_http_url(url)
         if not ok:
             raise ToolExecutionError(error)
-        response = httpx.get(url, timeout=20)
+        with safe_http.public_client(timeout=20) as client:
+            response = client.get(url)
         response.raise_for_status()
         text = response.text[:8000]
         return {"engine": engine, "query": query, "url": url, "content": text, "success": True}
@@ -986,9 +1003,28 @@ class ToolExecutor:
         ok, error = validate_public_http_url(url)
         if not ok:
             raise ToolExecutionError(error)
-        response = httpx.get(url, timeout=20)
+        with safe_http.public_client(timeout=20) as client:
+            response = client.get(url)
         response.raise_for_status()
         return {"url": url, "status_code": response.status_code, "text": response.text[:12000], "success": True}
+
+def _windows_suffix(name: str) -> str:
+    """The extension Windows will really give a file called ``name``.
+
+    Windows drops trailing dots and spaces (``run.bat.`` and ``run.bat `` both
+    become ``run.bat``) and ``run.bat::$DATA`` writes ``run.bat``'s own
+    content, so ``Path.suffix`` alone would let a script through.
+    """
+    stem = str(name).split(":", 1)[0].rstrip(". ")
+    dot = stem.rfind(".")
+    return stem[dot:].lower() if dot > 0 else ""
+
+
+def _executable_extensions() -> frozenset[str]:
+    """The extensions Windows runs on open: core.pc_control.files' list."""
+    from core.pc_control.files import EXECUTABLE_EXTENSIONS
+    return EXECUTABLE_EXTENSIONS
+
 
 def _is_link(entry: os.DirEntry) -> bool:
     """A symlink or an NTFS junction. Either one points somewhere else."""

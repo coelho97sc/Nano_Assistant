@@ -515,12 +515,12 @@ class WakePhraseEngine:
         readiness = self.readiness()
         if readiness == WakePhraseReadiness.MIC_MUTED:
             return ("O microfone está sem som (mute) no Windows ou no headset, por isso o "
-                    "Nano não te consegue ouvir. Liga o som do microfone.")
+                    "NANO não te consegue ouvir. Liga o som do microfone.")
         if readiness == WakePhraseReadiness.MIC_SILENT:
-            return ("O Nano não está a receber áudio suficiente do microfone. "
+            return ("O NANO não está a receber áudio suficiente do microfone. "
                     "Verifica o dispositivo de entrada e o nível de captura no Windows.")
         if readiness == WakePhraseReadiness.MIC_UNAVAILABLE:
-            return "Nenhum microfone disponível para o Nano."
+            return "Nenhum microfone disponível para o NANO."
         if readiness == WakePhraseReadiness.STT_UNAVAILABLE:
             return "O motor local de transcrição não está disponível."
         if readiness == WakePhraseReadiness.DISABLED:

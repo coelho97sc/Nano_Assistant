@@ -13,25 +13,29 @@
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-Desktop-111111?style=for-the-badge&logo=windows11&logoColor=8EB5FF" />
   <img alt="Python" src="https://img.shields.io/badge/Python-3.12%2B-111111?style=for-the-badge&logo=python&logoColor=8EB5FF" />
-  <img alt="Electron" src="https://img.shields.io/badge/Electron-44-111111?style=for-the-badge&logo=electron&logoColor=8EB5FF" />
+  <img alt="Electron" src="https://img.shields.io/badge/Electron-45-111111?style=for-the-badge&logo=electron&logoColor=8EB5FF" />
   <img alt="Next.js" src="https://img.shields.io/badge/Next.js-16-111111?style=for-the-badge&logo=nextdotjs&logoColor=8EB5FF" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/coelho26101009-source/Nano_Assistant/releases/tag/v0.4.0-beta.3"><img alt="Beta publica" src="https://img.shields.io/badge/Beta%20p%C3%BAblica-v0.4.0--beta.2-2F6FED?style=for-the-badge" /></a>
+  <a href="https://github.com/coelho97sc/Nano_Assistant/releases/tag/v0.4.0-beta.4"><img alt="Beta publica" src="https://img.shields.io/badge/Beta%20p%C3%BAblica-v0.4.0--beta.4-2F6FED?style=for-the-badge" /></a>
   <img alt="Licenca" src="https://img.shields.io/badge/Licen%C3%A7a-Apache%202.0-111111?style=for-the-badge" />
+</p>
+
+<p align="center">
+  <a href="https://nanoassistantsite.vercel.app"><strong>Website oficial: nanoassistantsite.vercel.app</strong></a>
 </p>
 
 ---
 
 > ### Estado do projeto — Beta pública
 >
-> **Versão atual: `0.4.0-beta.3`.** Esta é a quarta Beta pública do Nano ("Beta 4"),
-> na sua segunda atualização (ilha escondida, "Ei Nano" no instalador). Não é uma versão
+> **Versão atual: `0.4.0-beta.4`.** Esta é a quarta Beta pública do Nano ("Beta 4"),
+> na sua terceira atualização (NANO que fala primeiro, voz mais natural, tarefas seguidas). Não é uma versão
 > estável e não é 1.0. Espera arestas por limar e guarda cópias do que for
 > importante para ti.
 >
-> O `version.json` diz `0.4.0-beta.3`: é a **versão canónica** que a interface,
+> O `version.json` diz `0.4.0-beta.4`: é a **versão canónica** que a interface,
 > a shell Electron, o backend e o instalador leem para não se contradizerem.
 > Segue a política pré-1.0 descrita em [`docs/RELEASING.md`](docs/RELEASING.md).
 >
@@ -48,21 +52,21 @@
 ## Descarregar
 
 <p align="center">
-  <a href="https://github.com/coelho26101009-source/Nano_Assistant/releases/tag/v0.4.0-beta.3"><strong>Descarregar o Nano 0.4.0-beta.3 para Windows</strong></a>
+  <a href="https://github.com/coelho97sc/Nano_Assistant/releases/tag/v0.4.0-beta.4"><strong>Descarregar o Nano 0.4.0-beta.4 para Windows</strong></a>
 </p>
 
 | | |
 |---|---|
-| **Instalador recomendado** | `Nano-Setup-0.4.0-beta.3-x64.exe` |
+| **Instalador recomendado** | `Nano-Setup-0.4.0-beta.4-x64.exe` |
 | **Sistema** | Windows 10/11 **x64** |
 | **Verificação** | `SHA256SUMS.txt`, na mesma página de release |
 | **Assinatura** | não assinado — ver o aviso acima |
-| **Telemóvel (Android)** | `NANO-Android-0.4.0-beta.3.apk`, na mesma página — ver [guia do telemóvel](docs/TESTAR_NO_TELEMOVEL.md) |
-| **Todas as versões** | [página de releases](https://github.com/coelho26101009-source/Nano_Assistant/releases) |
+| **Telemóvel (Android)** | `NANO-Android-0.4.0-beta.4.apk`, na mesma página — ver [guia do telemóvel](docs/TESTAR_NO_TELEMOVEL.md) |
+| **Todas as versões** | [página de releases](https://github.com/coelho97sc/Nano_Assistant/releases) |
 
 ### Instalar
 
-1. Descarrega `Nano-Setup-0.4.0-beta.3-x64.exe` da página de release.
+1. Descarrega `Nano-Setup-0.4.0-beta.4-x64.exe` da página de release.
 2. Confirma a soma de verificação (abaixo).
 3. Executa o instalador. Se o Windows mostrar *Editor desconhecido*, isso é
    esperado numa Beta não assinada: escolhe **Mais informações → Executar
@@ -72,7 +76,7 @@
 Para confirmar a descarga, no PowerShell:
 
 ```powershell
-Get-FileHash .\Nano-Setup-0.4.0-beta.3-x64.exe -Algorithm SHA256
+Get-FileHash .\Nano-Setup-0.4.0-beta.4-x64.exe -Algorithm SHA256
 ```
 
 O valor tem de coincidir com a linha correspondente em `SHA256SUMS.txt`.
@@ -85,9 +89,11 @@ A ilha do NANO (Modo ambiente, com a música e o volume), o Segundo Cérebro em
 casa sempre cifrado, personalidade, protocolos e avisos do PC, e atualizações
 automáticas no PC e no telemóvel. A atualização 0.4.0-beta.2 deixa a ilha com
 cores sóbrias; a 0.4.0-beta.3 esconde a ilha até ser precisa e traz o "Ei Nano"
-no instalador. Lista completa nas notas da [Beta 4](docs/RELEASE_NOTES_0.4.0-beta.1.md)
+no instalador; a 0.4.0-beta.4 faz o NANO falar primeiro (sem ser chato), traz a
+voz offline natural, tarefas seguidas e mais segurança na web. Lista completa nas notas da [Beta 4](docs/RELEASE_NOTES_0.4.0-beta.1.md)
 e das atualizações ([beta.2](docs/RELEASE_NOTES_0.4.0-beta.2.md),
-[beta.3](docs/RELEASE_NOTES_0.4.0-beta.3.md)), e no
+[beta.3](docs/RELEASE_NOTES_0.4.0-beta.3.md),
+[beta.4](docs/RELEASE_NOTES_0.4.0-beta.4.md)), e no
 [CHANGELOG](CHANGELOG.md).
 
 ### A seguir
@@ -174,10 +180,17 @@ conversas fica à esquerda, e a cápsula de voz funciona fora da janela principa
 | **IA local** | Ollama, por omissão `qwen3:8b` |
 | **Modos** | AUTO / CLOUD / LOCAL, com uma única autoridade de routing |
 | **Failover** | Em AUTO: cloud preferida → restantes clouds → Ollama, sempre visível |
+| **Visão** | Descreve o ecrã (opcional, com autorização), fotografias do telemóvel e imagens anexadas, com um modelo escolhido da lista da tua conta ou um modelo local |
 | **Conversas** | Threads reais: criar, abrir, renomear, apagar uma ou várias |
-| **Memória** | Memória de longo prazo com extração determinística e recuperação (RAG) |
-| **Second Brain** | Nós e relações derivados das memórias ativas |
-| **Voz** | Hotkey global, STT local com faster-whisper, TTS através do Edge |
+| **Memória** | Memória de longo prazo com extração determinística e recuperação (RAG), e lembrança de conversas antigas (M3) |
+| **Second Brain** | Nós e relações derivados das memórias ativas, num grafo 3D |
+| **Voz** | Hotkey global e "Ei Nano", STT local com faster-whisper, voz Microsoft, voz offline (Piper/Kokoro, com a voz inglesa "mordomo" calma e elegante) ou ElevenLabs; no modo LOCAL só vozes do PC |
+| **Ilha do NANO** | Modo ambiente no topo do ecrã: estado da voz, música, volume, lembretes e aprovações |
+| **Nubi, a mascote** | Uma pequena nuvem com cara na ilha, no chat e no modo de voz, com seis expressões que seguem o estado real do NANO: parada, a ouvir, a pensar, a falar, feito e problema (desligável) |
+| **Proativo** | Resumo da manhã com o tempo, avisos do PC, sugestões e rotinas com hora, com um filtro anti-incómodo |
+| **Tarefas** | Planos de vários passos, protocolos e rotinas por voz, com paragem de emergência |
+| **Investigação** | Investigação profunda com relatório, citações e fontes |
+| **Telemóvel** | App Android ligada ao PC, cifrada de ponta a ponta, em casa e fora de casa, com câmara a pedido |
 | **PC Control** | 60 ferramentas estreitas: apps, janelas, áudio, teclado, ficheiros, web, ecrã, sistema, energia e capturas |
 | **Segurança** | Validação de esquema + PolicyEngine + PermissionManager + ToolExecutor + target binding |
 | **Extensibilidade** | Sistema de plugins/tools com autorização centralizada |
@@ -193,7 +206,10 @@ conversas fica à esquerda, e a cápsula de voz funciona fora da janela principa
 - **Node.js 22.12 ou superior + npm** para Electron/frontend na primeira execução
 - dependências Python instaladas a partir dos locks com hashes em `requirements/`
 - **Ollama** apenas se quiseres usar os modos AUTO/LOCAL
-- uma chave de API de pelo menos um provedor cloud, para AUTO/CLOUD
+- uma chave de API de pelo menos um provedor cloud, para AUTO/CLOUD. A chave é tua e
+  segue as regras desse provedor: a Groq e a API do Gemini pedem 18 anos ou mais, e
+  no escalão grátis do Gemini a Google pode usar o que envias para melhorar os
+  produtos dela. O modo LOCAL (Ollama) não precisa de conta nenhuma.
 
 ```bat
 python -m pip install --require-hashes -r requirements\build.lock
@@ -231,7 +247,7 @@ execução, recompila o frontend apenas quando necessário e entrega o controlo 
 shell Electron. A janela só aparece depois de o backend estar pronto.
 
 Fechar a janela principal **esconde o Nano no tray** para que a hotkey global
-continue disponível. Para sair completamente, usa **Sair do Nano** no menu do
+continue disponível. Para sair completamente, usa **Sair do NANO** no menu do
 tray.
 
 ### Modo navegador
@@ -252,7 +268,12 @@ overlay de voz desktop.
 - rail de navegação por **Chat · Ferramentas · PC · Memória · Definições**
 - rail de conversas à esquerda, com pesquisa, seleção múltipla e eliminação
 - superfícies em carvão, com azul suave reservado para foco e estados ativos
-- tema escuro por omissão e tema claro opcional, com tokens semânticos
+- tema escuro por omissão no PC (o "Claro" e o "Como o Windows" continuam
+  disponíveis e quem os escolheu mantém a escolha), com tokens semânticos
+- as ações do PC aparecem no chat e na ilha em palavras simples, em português e
+  inglês ("A ver o espaço em disco…"), nunca pelo nome interno
+- cada erro é dito uma só vez
+- Tarefas, Agentes e Integrações só aparecem no **Modo avançado**
 - símbolo N e wordmark aprovados na aplicação
 - ícone próprio no Windows, taskbar e tray
 - composer flutuante e responsivo
@@ -351,7 +372,13 @@ sub-medido por limites de utilização. Não é uma afirmação de que um fornec
 é objetivamente melhor do que outro.
 
 Em AUTO, o Nano respeita o `Retry-After` real de um 429 e mantém um cooldown por
-fornecedor, para não insistir num provedor que sabe estar limitado. O fallback
+fornecedor, para não insistir num provedor que sabe estar limitado. Quando a
+resposta vem de outro fornecedor que não o escolhido, aparece por baixo dela
+quem respondeu e porquê (por exemplo "Groq: limite atingido. Respondeu Mistral.").
+
+Com Ollama, podes escolher um **modelo local rápido** (Definições → IA →
+"Modelo rápido para respostas curtas", por exemplo `qwen3:1.7b`): cumprimentos e perguntas curtas usam-no; tools, trabalho
+longo e o meio de um turno com tools continuam no modelo principal. O fallback
 preserva o mesmo turno, os resultados de tools e as permissões — o
 **Execution Ledger** garante que uma ação já executada não é repetida quando o
 turno muda de fornecedor.
@@ -388,11 +415,11 @@ pista de vocabulário para nomes importantes do ecossistema Nano.
 
 ### Text-to-speech
 
-As respostas faladas usam o serviço de voz **Edge da Microsoft**. Isto vale em
-**todos os modos, incluindo LOCAL**: o texto a ser lido sai da máquina para ser
-convertido em áudio. "Local" refere-se ao modelo de linguagem, não a silêncio
-total de rede. Desliga as respostas faladas em Definições → Voz se quiseres que
-nada saia. Ver [PRIVACY.md](PRIVACY.md).
+Nos modos **AUTO** e **CLOUD**, a voz normal é a **Edge da Microsoft**: o texto a
+ser lido sai da máquina para ser convertido em áudio. No modo **LOCAL** só falam
+as vozes deste PC (a voz offline, se instalada, e depois a do Windows), mesmo
+que esteja escolhida uma voz online; se nenhuma conseguir falar, a resposta fica
+só escrita. Ver [PRIVACY.md](PRIVACY.md).
 
 ### A ilha do NANO (Modo ambiente)
 
@@ -406,6 +433,25 @@ multimédia do Windows) e o volume quando muda. Em repouso fica pequena e pronta
 ("Modo ambiente", desligável). Clicar abre o NANO; aprovações decidem-se sempre
 no NANO, nunca na ilha. Cada estado vem de um evento real do backend. Ver
 [DESKTOP.md](docs/architecture/DESKTOP.md#the-nano-island-modo-ambiente).
+
+### Nubi, a mascote
+
+<p align="center">
+  <img src="docs/assets/screenshots/nano-nubi.png" alt="A Nubi, a mascote do NANO: parada no ecrã inicial, a falar no modo de voz, e na ilha a pensar, com o trabalho feito e com um problema; a ouvir, a ilha mostra o microfone" width="700" />
+</p>
+
+A **Nubi** é a mascote do NANO: uma pequena nuvem branca e azul, com o mesmo
+material do símbolo N. Aparece na ilha (em vez do N), como avatar das respostas
+no chat, no ecrã inicial e grande no modo de voz. Tem seis expressões, que
+seguem sempre um estado real: parada, a ouvir, a pensar, a falar, feito e
+problema (com um aviso âmbar, nunca a sorrir). Ao lado está sempre o estado
+escrito. Enquanto o microfone está aberto a ilha continua a mostrar o
+microfone, para que isso nunca fique escondido.
+
+Em ponto pequeno é um desenho mais simples, que não se mexe. Em ponto grande só
+pisca os olhos de vez em quando, e **Reduzir animações** para tudo, também na
+ilha. Desliga-se em **Definições → Geral → Modo desktop → Mascote (Nubi)**: volta
+o símbolo N, do mesmo tamanho e no mesmo sítio.
 
 Documentação: [Voice](docs/VOICE.md) · [Speech Accuracy](docs/architecture/SPEECH_ACCURACY.md)
 
@@ -433,7 +479,8 @@ executor genérico.
 - consultar e alterar volume, mute / unmute
 - reproduzir, pausar e saltar faixas
 - ler e alterar o brilho dos monitores que o suportam
-- escrever texto e usar atalhos numa janela indicada
+- escrever texto e usar atalhos numa janela indicada (escrever, colar, cortar e
+  apagar pedem sempre autorização)
 - ler, escrever e limpar a área de transferência
 
 ### Ficheiros, web e sistema
@@ -522,6 +569,19 @@ A autorização é centralizada e inclui, conforme a ação:
 Uma permissão para fechar uma janela específica não se transforma numa
 autorização genérica para fechar qualquer outra janela.
 
+Tudo o que o NANO lê da web (pesquisa, "lê esta página", investigação
+profunda, o tempo) passa por `core/safe_http.py`: o nome é procurado uma só
+vez, no momento de ligar, é recusado se der um endereço privado (o router, o
+próprio PC, um aparelho Tailscale) e a ligação vai para o endereço que foi
+verificado. O navegador sem janela verifica cada pedido e cada WebSocket que
+uma página abre. Escrever um ficheiro que corre ao abrir (`.bat`, `.ps1`, `.lnk`,
+`.exe`, …) fora da pasta do projeto é recusado sem perguntar.
+
+**O que vem de fora nunca dá ordens.** Depois de uma conversa ler uma página, um
+ficheiro ou um documento, o NANO pergunta antes de abrir um endereço que não
+escreveste, de carregar numa tecla ou de usar um atalho. Cada "sim" vale para uma
+só ação, um "sim" a um plano não cobre as teclas dele, e sem resposta é não.
+
 Os handlers de plugin nunca são invocados diretamente: o `plugin_loader` recusa
 executar um handler a menos que quem chama apresente o ToolExecutor como
 autoridade de execução, por isso contornar o pipeline falha fechado.
@@ -609,28 +669,34 @@ cd electron && npm test      :: shell desktop
 cd frontend && npm run build :: bundle de produção
 ```
 
-O CI no GitHub Actions corre seis verificações em cada push e pull request:
+O CI no GitHub Actions corre estas verificações em cada pull request e em cada
+entrada no `main`. As marcadas com ★ são obrigatórias para entrar no `main`:
 
 | Job | O que corre |
 |---|---|
-| **Python tests (ubuntu-latest)** | a suite backend, e uma segunda passagem por ordem baralhada |
-| **Python tests (windows-latest)** | a mesma suite na plataforma alvo |
-| **Frontend** | typecheck e build de produção |
-| **Electron tests** | testes da shell desktop |
-| **Chromium UI tests** | 57 testes que carregam o **bundle de produção** no Chromium do próprio Electron, sob `xvfb` |
-| **Security static checks** | rejeita `shell=True`, `os.system`, `os.popen`, `eval`, `exec`, e permissões de workflow desnecessárias |
+| ★ **Python tests (ubuntu-latest)** | a suite backend, e uma segunda passagem por ordem baralhada |
+| ★ **Python tests (windows-latest)** | a mesma suite na plataforma alvo |
+| ★ **Frontend typecheck and build** | typecheck e build de produção |
+| ★ **Electron tests** | testes da shell desktop, em Linux e em Windows; só fica verde se os dois passarem |
+| ★ **Chromium UI tests** | carrega o **bundle de produção** no Chromium do próprio Electron, sob `xvfb` |
+| **Chromium UI tests (windows-latest)** | os mesmos testes de interface, em Windows |
+| ★ **Security static checks** | rejeita `shell=True`, `os.system`, `os.popen`, `eval`, `exec`, e permissões de workflow desnecessárias |
+| **Python dependency locks** | os ficheiros de versões fixas batem certo com os requisitos |
+| **CodeQL** | análise de segurança do código Python, JavaScript/TypeScript, Java/Kotlin e dos workflows |
+
+A app Android e o reencaminhador têm os seus próprios testes, que correm quando
+`mobile/` ou `relay/` mudam. Nenhum teste abre o microfone do PC.
 
 Os testes de Chromium **correm mesmo** — costumavam ser saltados no CI porque
 todos os módulos procuravam `electron.exe`, um nome que não pode existir em
 Linux, e o skip lia-se como um pass. Deixou de ser assim.
 
 Isto não é cobertura de todo o comportamento possível da UI. O que o job de
-Chromium cobre são quatro harnesses conduzidos a partir do pytest —
-`render-check` (layout de 1920 até 940×620), `chat-drive`, `settings-drive` e
-`memory-render` — mais os contratos de UI que os acompanham. O que **não** corre
+Chromium cobre são cinco harnesses conduzidos a partir do pytest —
+`render-check` (layout de 1920 até 940×620), `chat-drive`, `settings-drive`,
+`memory-render` e `nubi-drive` — mais os contratos de UI que os acompanham. O que **não** corre
 no CI: `csp-check`, `overlay-live`, `island-visual` e
-`focus-trap-render`, que pertencem ao gate manual de release, o caminho de
-renderização em Windows, e a verificação da
+`focus-trap-render`, que pertencem ao gate manual de release, e a verificação da
 aplicação real. Ver [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ---
@@ -645,19 +711,21 @@ aplicação real. Ver [`docs/RELEASING.md`](docs/RELEASING.md).
 - **Start with Windows** depende do fluxo de aplicação empacotada
 - a primeira execução apresenta um guia opcional; o chat exige pelo menos
   um provedor cloud configurado ou um modelo disponível no Ollama
-- não existe mecanismo de atualização
+- as atualizações automáticas só instalam versões assinadas; uma release
+  publicada sem a chave de assinatura não é oferecida
 - automação de browser existe mas depende do `playwright` opcional; não é
   instalada por omissão
-- não há clique por coordenadas nem OCR: o Nano não vê o ecrã, e não finge ver
+- não há clique por coordenadas: o Nano lê e descreve o ecrã só quando ligas
+  essa opção em Privacidade, e cada captura pede autorização
 - PC Control é deliberadamente estreito e não oferece shell arbitrária
 - o brilho por software depende do monitor (DDC/CI); onde não existe, é
   reportado como tal
 - o Second Brain está implementado e testado, mas na prática ainda é esparso
-- anexos ainda não existem
-- wake phrase permanece experimental e desativada por omissão
+- o "Ei Nano" vem desligado por omissão; liga-se em Definições → Voz
+- ainda não foi corrido num telemóvel Android real com dados móveis, nem num
+  Windows limpo de raiz
 - o fallback local é mais lento que a cloud (≈19 s por turno contra ≈0,45 s)
 - os provedores cloud continuam sujeitos aos respetivos rate limits
-- a validação numa máquina Windows limpa continua a ser trabalho em aberto
 
 ---
 
@@ -667,9 +735,9 @@ Sem ordem rígida, e sem prometer datas:
 
 - **Validação limpa** — instalação, configuração, uso e desinstalação fora da máquina de desenvolvimento
 - **Code signing** — a Beta não está assinada e pode mostrar um aviso SmartScreen
-- **Vision / OCR** — ler o ecrã, com controlos de privacidade próprios
+- **Modelo automático** — escolher sozinho o modelo e o provedor certos para cada pedido
 - **Coding / GitHub** — workflows de desenvolvimento assistido
-- **Produtividade** — calendário, email e integrações externas
+- **Produtividade** — email, Home Assistant e outras integrações externas (a Agenda local já existe)
 
 ---
 

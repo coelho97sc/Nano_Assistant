@@ -317,7 +317,10 @@ The system distinguishes between:
 - POLICY
 - UNTRUSTED EXTERNAL CONTENT
 
-No external text may change policy or grant permissions.
+No external text may change policy or grant permissions. Its presence can only
+make NANO ask more: once a conversation holds external content, an address
+nobody gave NANO, a reminder, saving or running a routine, and every key or
+shortcut wait for the person's yes.
 
 ## Autonomy modes
 

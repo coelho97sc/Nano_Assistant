@@ -65,12 +65,14 @@ matters more than the slogan:
 | Microphone capture | Local |
 | Wake-phrase detection | Local |
 | **Speech-to-text** | **Local.** `faster-whisper`, on this machine. There is no cloud STT path in the code: the runtime constructs `LocalSTTProvider` unconditionally. |
-| **Text-to-speech** | **Not local.** `edge-tts` sends the text to be spoken to **Microsoft's Edge voice service** and plays back the audio it returns. |
+| **Text-to-speech** | **Depends on the engine** (Settings → Voz → Voz do NANO). The default, `edge-tts`, sends the text to be spoken to **Microsoft's Edge voice service**. The **offline voice** (sherpa-onnx: Piper "dii" pt-PT, Kokoro English) and the **Windows voice** run on this PC and send nothing. **ElevenLabs**, only when chosen and with the person's own key, sends the text to ElevenLabs. |
 
-**This applies in every mode, including LOCAL.** "Local mode" refers to the
-language model. If spoken replies are on, the sentence Nano is about to read is
-sent to Microsoft even when the model itself never touches the network. Turn
-spoken replies off in Definições → Voz if you need silence on the wire. See
+**In LOCAL mode only the voices of this PC are used,** whatever engine is chosen:
+the offline voice, if installed, then the Windows one. If neither can speak, the
+reply is only written; it is never sent to Microsoft or ElevenLabs. The mode is
+read again for every piece of a long reply, so switching to LOCAL half way keeps
+the rest on the PC. In AUTO and CLOUD a failing engine, the offline one
+included, hands over to the next, which may be Microsoft. See
 [`../PRIVACY.md`](../PRIVACY.md).
 
 Audio itself is never uploaded: a recording is written to a unique temporary
@@ -175,13 +177,46 @@ It intentionally fails gracefully when the local runtime does not have a speech 
 ## TTS
 
 `LocalTTSProvider` fails closed and never blocks the rest of the system when
-speech is unavailable.
+speech is unavailable. Since 2026-11-24 it reads through the engine chain in
+`core/speech_engines.py`:
+
+| Engine | Where | Cost | Notes |
+|---|---|---|---|
+| `edge` | Microsoft, online | free | default; `pt-PT-DuarteNeural`, `en-GB-RyanNeural` |
+| `local` | this PC, processor only | free | Settings → Voz → "Instalar voz offline": sherpa-onnx 1.13 (from `requirements/optional.lock`, hashed) + Piper `pt_PT-dii-high` (67 MB, CC BY-NC-SA 4.0) or Kokoro v1.0 (350 MB, Apache-2.0), SHA-256 pinned in `core/voice_local_pack.py` |
+| `elevenlabs` | ElevenLabs, online | the person's account | only when chosen; never an automatic fallback |
+| `windows` | this PC | free | System.Speech through a fixed PowerShell script; the last resort |
+
+"Automática" tries `edge`, then `local`, then `windows`. A chosen engine goes
+first and the automatic order follows it. In LOCAL mode the order is `local`
+then `windows` and nothing else (`OFFLINE_ORDER`). An engine that fails is skipped for 45 s
+(network), 15 min (quota) or 1 h (refused key), so offline sentences do not each
+wait for a time-out. A reply is spoken in pieces: the next piece is synthesised
+while the current one plays.
+
+Measured in the cloud (4 slow cores, 2026-11-24): Piper "dii" 14 s of audio in
+0.5 s, Kokoro 14 s in 3.5 s; a Whisper transcription of the samples got 10 % and
+5 % of words wrong (mostly numbers written as digits). Piper "tugão" (the other
+pt-PT voice) got 43 % wrong and is not offered. Kokoro has no European
+Portuguese voice (pt-BR only), so it is used for English only.
+
+**The English default offline voice is "George · Butler (UK)"** (id `butler`,
+`core/voice_style.py`, 2026-11-26): Kokoro George, 7 % slower, through an
+equaliser (high-pass 80 Hz, -3 dB at 180 Hz, +4 dB around 1.2 kHz, +2 dB at
+3.5 kHz, -3 dB shelf above 9 kHz) and three faint early reflections (11, 23 and
+37 ms). The owner asked for a voice like the butler-AI of the films; the real
+one belongs to an actor, so nothing is cloned or trained on it. Of 28 free
+offline candidates (Kokoro, Piper, blends of Kokoro voices) compared with two
+speaker-embedding models against the sample the owner liked, plain George
+scored 0.47 and the butler style 0.53; Whisper still got every word. The
+style runs in pure Python (the voice pack does not install NumPy): about 0.02 s
+per second of speech, at the same loudness (RMS) as plain George. Plain
+"George (UK)" stays in the list.
 
 **The class name is misleading and is kept for compatibility.** It is "local" in
 the sense that it runs in this process without a configured cloud account; the
 synthesis itself is performed by `edge-tts` against Microsoft's Edge voice
-service, so the text leaves the machine. This is the single most misunderstood
-fact about Nano's privacy posture, which is why it is repeated here and in
+service in AUTO and CLOUD, so there the text leaves the machine. See
 [`../PRIVACY.md`](../PRIVACY.md).
 
 ## Privacy
@@ -190,8 +225,8 @@ fact about Nano's privacy posture, which is why it is repeated here and in
   file and deleted immediately after transcription.
 - **Transcription is local.** `faster-whisper`, with no cloud STT path in the
   code.
-- **Spoken replies do leave the machine**, to Microsoft, in every mode. This is
-  the one exception and it is deliberate to state it loudly.
+- **Spoken replies do leave the machine** in AUTO and CLOUD, to Microsoft (or to
+  ElevenLabs, if chosen). In LOCAL mode they do not.
 - Permission checks are still enforced for anything a spoken instruction asks
   for: a voice turn goes through the same Brain and the same
   schema -> policy -> permission -> executor pipeline as typed input.
@@ -238,7 +273,8 @@ Use this flow when the local environment is configured:
 
 1. Ensure PyAudio and a microphone are available.
 2. Enable voice in the config.
-3. Decide whether spoken replies should be on — they send text to Microsoft.
+3. Decide whether spoken replies should be on — outside LOCAL mode they send
+   text to Microsoft.
 4. Start the app.
 5. Trigger a short session manually through the runtime or wake-word flow.
 6. Say a short command such as: "Nano, que horas são?"

@@ -52,7 +52,7 @@ def get_tools() -> list[dict]:
     return [
         {"type": "function", "function": {
             "name": "work_mode_list",
-            "description": "Lista os modos de trabalho do Nano (ex. Foco, Programar, Relax). Só leitura.",
+            "description": "Lista os modos de trabalho do NANO (ex. Foco, Programar, Relax). Só leitura.",
             "parameters": {"type": "object", "properties": {}},
         }},
         {"type": "function", "function": {

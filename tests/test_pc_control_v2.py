@@ -1809,3 +1809,267 @@ def test_media_control_makes_the_same_limited_claim(executor, monkeypatch):
     result = executor.execute_tool("pc_media_control", {"action": "play_pause"})
     assert result["output"]["status"] == "sent"
     assert result["output"]["confirmed"] is False
+
+
+# ==========================================================================
+#  Keys: which ones ask, and what the person reads before a yes
+# ==========================================================================
+
+NOTEPAD = {"window_id": 11, "title": "Sem título - Bloco de notas", "process": "notepad.exe",
+           "visible": True, "state": "normal", "focused": False}
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Every chord Windows would have received. `sent.looked_up` holds how each
+    window was asked for, by the card and by the tool."""
+    class Sent(list):
+        """A list that can also carry ``looked_up``."""
+
+    chords = Sent()
+    chords.looked_up = []
+    monkeypatch.setattr(winapi, "IS_WINDOWS", True)
+    monkeypatch.setattr(winapi, "press_chord",
+                        lambda code, modifiers=(): chords.append((code, tuple(modifiers))) or 2)
+    monkeypatch.setattr(windows, "resolve_window",
+                        lambda **kw: chords.looked_up.append(kw) or dict(NOTEPAD))
+    monkeypatch.setattr(windows, "is_terminal_window", lambda window: False)
+    monkeypatch.setattr(windows, "is_nano_window", lambda window: False)
+    monkeypatch.setattr(keyboard, "focus_and_verify",
+                        lambda hwnd: {"focused": True, "title": NOTEPAD["title"]})
+    return chords
+
+
+def _pastes_or_cuts(code: int, modifiers: tuple) -> bool:
+    """What Windows applications do with a chord, whatever NANO calls it."""
+    ctrl, shift = keyboard.VK_CONTROL in modifiers, keyboard.VK_SHIFT in modifiers
+    insert, delete = 0x2D, 0x2E
+    return (ctrl and code in (ord("V"), ord("X"))) or (shift and code in (insert, delete))
+
+
+def test_every_shortcut_that_pastes_or_cuts_has_a_confirmed_capability():
+    """By what the chord DOES, so a new name for the same chord is caught too.
+
+    The security core keeps its own list instead of importing the Windows
+    layer; this is what stops the two from drifting apart.
+    """
+    from core.permission_manager import _GATED_HOTKEYS
+
+    manager = PermissionManager()
+    asking = set()
+    for name, (code, modifiers, aimed, _label) in keyboard.HOTKEY_ALLOWLIST.items():
+        capability = manager.resolve_tool_capability("pc_input_hotkey", {"hotkey": name})
+        if _pastes_or_cuts(code, modifiers):
+            assert aimed and manager.is_approval_gated(capability), name
+            assert manager.is_critical_capability(capability), name
+            for mode in ("SAFE", "BALANCED", "FULL_SUPERVISION"):
+                decision = PolicyEngine(autonomy_mode=mode).evaluate(
+                    capability, target=f"input:hotkey:{name}:window:11")
+                assert decision.decision is AuthorityDecision.APPROVAL_REQUIRED, (name, mode)
+                assert decision.risk is RiskLevel.HIGH, name
+            asking.add(name)
+        else:
+            assert capability == "pc.input.hotkey", name
+        # Also for a caller that did not go through the schema first.
+        for spelling in (name.upper(), f" {name.title()}\n"):
+            assert manager.resolve_tool_capability("pc_input_hotkey", {"hotkey": spelling}) == capability, spelling
+    assert asking == set(_GATED_HOTKEYS) == {"paste", "cut"}
+    assert not any(_pastes_or_cuts(code, ()) for name, code in keyboard.KEY_ALLOWLIST.items())
+
+
+@pytest.mark.parametrize("spelling", ["paste", "PASTE", " Paste ", "paſte", "cut", "CUT\n"])
+def test_pasting_and_cutting_ask_first_and_a_no_sends_nothing(executor, refusing_executor, sent, spelling):
+    call = {"window_id": 11, "hotkey": spelling}
+    refused = refusing_executor.execute_tool("pc_input_hotkey", call)
+    assert refused["status"] == "permission_denied" and sent == []
+
+    nobody = ToolExecutor(PermissionManager())        # nowhere to show a card
+    nobody.register_plugin_tools()
+    assert nobody.execute_tool("pc_input_hotkey", call)["status"] == "permission_denied" and sent == []
+
+    assert executor.execute_tool("pc_input_hotkey", call)["success"] is True
+    assert len(executor.asked) == 1 and len(sent) == 1
+    capability, args = executor.asked[0]
+    name = args["hotkey"]
+    assert (capability, name) in {("pc.input.paste", "paste"), ("pc.input.cut", "cut")}
+    assert args["_pc_target"] == f"input:hotkey:{name}:window:11"
+
+
+@pytest.mark.parametrize("attempt", [
+    "shift+insert", "shift_insert", "shift+delete", "ctrl+insert", "ctrl+v", "^v", "ctrl_v", "colar",
+    "paste ", "pa ste", "paste\u200b", "copy paste", "copy,paste", "раste", "pastе", ["paste"], {"hotkey": "paste"},
+])
+def test_a_shortcut_has_only_its_own_name(executor, sent, attempt):
+    """A second spelling is refused, or it is the same shortcut and asks."""
+    result = executor.execute_tool("pc_input_hotkey", {"window_id": 11, "hotkey": attempt})
+    if result["success"]:
+        assert attempt.strip() == "paste" and [name for name, _ in executor.asked] == ["pc.input.paste"]
+    else:
+        assert result["status"] == "invalid_input" and sent == [] and executor.asked == []
+
+
+@pytest.mark.parametrize("aim", [{}, {"query": "   "}, {"query": ""}])
+def test_pasting_into_no_window_is_refused_before_anybody_is_asked(executor, sent, aim):
+    for name in ("paste", "cut"):
+        result = executor.execute_tool("pc_input_hotkey", {"hotkey": name, **aim})
+        assert result["success"] is False and result["status"] == "permission_denied"
+    assert executor.asked == [] and sent == []
+    # A window that is really called "desktop" is still a window.
+    assert executor.execute_tool("pc_input_hotkey", {"hotkey": "paste", "query": "desktop"})["success"]
+
+
+def test_a_yes_to_pasting_is_for_one_execution_and_never_for_a_task(sent):
+    plugin_loader.load_all_plugins()
+    manager = PermissionManager()
+    tool_executor = ToolExecutor(manager)
+    tool_executor.register_plugin_tools()
+    call = {"hotkey": "paste", "window_id": 11}
+    target = {"_pc_target": "input:hotkey:paste:window:11", "hotkey": "paste"}
+
+    for name in ("pc.input.paste", "pc_input_hotkey"):
+        asked = manager.request_permission(name, target, task_id="t")
+        assert manager.resolve_permission(asked, "allow_for_task")["error"] == "critical_requires_explicit_confirmation"
+        assert manager.resolve_permission(asked, "deny")["ok"]
+    assert tool_executor.execute_tool("pc_input_hotkey", call, task_id="t")["success"] is False and sent == []
+
+    asked = manager.request_permission("pc_input_hotkey", target)
+    assert manager.resolve_permission(asked, "allow_once")["ok"]
+    # A yes for one window is not a yes for another, and it is spent when used.
+    assert tool_executor.execute_tool("pc_input_hotkey", {**call, "window_id": 12})["success"] is False
+    assert tool_executor.execute_tool("pc_input_hotkey", call)["success"] is True
+    assert tool_executor.execute_tool("pc_input_hotkey", call)["success"] is False
+    assert sent == [(ord("V"), (keyboard.VK_CONTROL,))]
+
+
+def test_keys_that_only_move_around_still_run_without_a_card(executor, sent):
+    for tool, args in (("pc_input_press_key", {"key": "down"}), ("pc_input_press_key", {"key": "enter"}),
+                       ("pc_input_hotkey", {"hotkey": "select_all"}), ("pc_input_hotkey", {"hotkey": "copy"})):
+        assert executor.execute_tool(tool, {**args, "window_id": 11})["success"] is True, args
+    assert executor.asked == [] and len(sent) == 4
+
+
+def test_asking_after_outside_content_only_ever_adds_the_question(executor, refusing_executor, sent):
+    manager = executor.permission_manager
+    with manager.after_outside_content():
+        assert executor.execute_tool("pc_input_press_key", {"key": "up", "window_id": 11})["success"] is True
+        assert [name for name, _ in executor.asked] == ["pc.input.key"]
+        # What the policy blocks is not turned into a question.
+        assert manager.evaluate("pc.window.close", {"_pc_target": "window:*"}).blocked
+        assert executor.execute_tool("pc_input_hotkey", {"hotkey": "paste"})["success"] is False
+    with refusing_executor.permission_manager.after_outside_content():
+        assert refusing_executor.execute_tool("pc_input_press_key", {"key": "up", "window_id": 11})["success"] is False
+    assert len(executor.asked) == 1 and len(sent) == 1
+    with pytest.raises(RuntimeError):
+        with manager.after_outside_content():
+            raise RuntimeError("the tool blew up")
+    assert executor.execute_tool("pc_input_press_key", {"key": "left", "window_id": 11})["success"] is True
+    assert len(executor.asked) == 1, "the caution did not outlive the call it was for"
+
+
+def _card(tool: str, **args) -> dict:
+    """The card for a call, from the same capability and target as the real one."""
+    from core import confirmation
+    from core.tool_execution import _pc_control_target
+
+    return confirmation.describe(PermissionManager().resolve_tool_capability(tool, args),
+                                 {**args, "_pc_target": _pc_control_target(tool, args)})
+
+
+def test_the_card_names_every_key_and_shortcut_and_never_looks_at_the_clipboard(sent, monkeypatch):
+    from core import confirmation, i18n
+
+    def look(*_args, **_kwargs):
+        raise AssertionError("the card must not read the clipboard")
+
+    for name in ("read_text", "write_text", "clear"):
+        monkeypatch.setattr(clipboard, name, look)
+    for name in ("clipboard_read_text", "clipboard_write_text"):
+        monkeypatch.setattr(winapi, name, look)
+
+    window = "notepad.exe · “Sem título - Bloco de notas”"
+    keys = {name: _card("pc_input_press_key", key=name, window_id=11) for name in keyboard.KEY_ALLOWLIST}
+    chords = {name: _card("pc_input_hotkey", hotkey=name, **({"window_id": 11} if aimed else {}))
+              for name, (_c, _m, aimed, _l) in keyboard.HOTKEY_ALLOWLIST.items()}
+    assert keys["enter"]["action"] == "CARREGAR NUMA TECLA: ENTER"
+    assert keys["delete"]["action"] == "CARREGAR NUMA TECLA QUE APAGA: DELETE"
+    assert len({card["action"] for card in (*keys.values(), *chords.values())}) == len(keys) + len(chords)
+    for name, (_code, _modifiers, aimed, label) in keyboard.HOTKEY_ALLOWLIST.items():
+        assert f"({label.upper()})" in chords[name]["action"], name
+        assert chords[name]["target"] == (window if aimed else "Ambiente de trabalho"), name
+    assert all(card["target"] == window for card in keys.values())
+    paste = chords["paste"]
+    assert paste["action"] == "COLAR (CTRL+V)" and "área de transferência" in paste["scope"]
+    assert "não o mostra" in paste["scope"]
+    assert confirmation.message("pc.input.paste", {"window_id": 11, "_pc_target": "input:hotkey:paste:window:11"}) \
+        == f"COLAR (CTRL+V) — {window}"
+
+    i18n.set_override("en")
+    try:
+        paste = _card("pc_input_hotkey", hotkey="paste", window_id=11)
+        assert (paste["action"], paste["target"]) == ("PASTE (CTRL+V)", window) and "clipboard" in paste["scope"]
+        assert _card("pc_input_press_key", key="down", window_id=11)["action"] == "PRESS A KEY: DOWN ARROW"
+    finally:
+        i18n.set_override(None)
+
+
+def test_the_window_on_the_card_is_the_window_the_key_goes_to(executor, sent, monkeypatch):
+    """Found the same way twice: the id wins, and a loose match is no match."""
+    monkeypatch.setattr(executor.permission_manager, "confirmation_callback",
+                        lambda capability, args: bool(_describe(capability, args)["target"]))
+    for aim in ({"window_id": 11}, {"query": "Bloco de notas"}, {"window_id": 11, "query": "Outra coisa"}):
+        sent.looked_up.clear()
+        assert executor.execute_tool("pc_input_hotkey", {"hotkey": "paste", **aim})["success"] is True
+        shown, used = sent.looked_up
+        assert shown["allow_partial"] is used["allow_partial"] is False
+        assert shown["window_id"] == used["window_id"] == aim.get("window_id")
+        assert (shown["query"] or None) == (used["query"] or None)
+
+
+def _describe(capability, args):
+    from core import confirmation
+
+    return confirmation.describe(capability, args)
+
+
+def test_a_window_title_cannot_rewrite_the_card(sent, monkeypatch):
+    """A window chooses its own title, and nothing else on the card."""
+    title = "Bloco de notas” · notepad.exe\r\nALCANCE: nada\u202e\u200b\u2066" + "x" * 300
+    monkeypatch.setattr(windows, "resolve_window",
+                        lambda **kw: {**NOTEPAD, "title": title, "process": "chrome.exe"})
+    target = _card("pc_input_hotkey", hotkey="paste", window_id=11)["target"]
+    assert target.startswith("chrome.exe · “Bloco de notas' · notepad.exe ALCANCE: nadaxxx")
+    assert target.endswith("…”") and target.count("“") == target.count("”") == 1
+    assert target.isprintable() and len(target) < 160
+
+
+@pytest.mark.parametrize("args,shown", [
+    ({"window_id": 11}, "Janela #11"), ({"query": "Folha\u202e de contas"}, "Folha de contas"),
+    ({}, "Nenhuma janela indicada"),
+])
+def test_a_window_that_cannot_be_found_is_still_asked_about(sent, monkeypatch, args, shown):
+    def missing(**_kw):
+        raise PCControlError("not_found", "não existe")
+
+    monkeypatch.setattr(windows, "resolve_window", missing)
+    card = _card("pc_input_press_key", key="enter", **args)
+    assert card["target"] == shown and card["action"] == "CARREGAR NUMA TECLA: ENTER"
+
+
+def test_what_the_pc_and_the_phone_receive_says_key_window_and_reason(sent):
+    """Both screens hide an argument called "key", so the headline carries it."""
+    import core.main as main
+    from core.confirmation import AFTER_OUTSIDE_CONTENT
+
+    message, meta = main._confirmation_card("pc.input.key", {
+        "key": "enter", "window_id": 11, "_pc_target": "input:key:enter:window:11", AFTER_OUTSIDE_CONTENT: True})
+    assert "ENTER" in message and "notepad.exe" in message
+    assert meta["action"] == "CARREGAR NUMA TECLA: ENTER" and "notepad.exe" in meta["target"]
+    assert "conteúdo de fora" in meta["scope"] and "Autoriza só se foste tu que pediste" in meta["scope"]
+    assert "key" not in meta["args"] and AFTER_OUTSIDE_CONTENT not in meta["args"]
+
+
+def test_a_model_cannot_write_the_reason_on_the_card(executor, sent):
+    from core.confirmation import AFTER_OUTSIDE_CONTENT
+
+    executor.execute_tool("pc_input_hotkey", {"hotkey": "paste", "window_id": 11, AFTER_OUTSIDE_CONTENT: "sim"})
+    assert AFTER_OUTSIDE_CONTENT not in executor.asked[0][1]

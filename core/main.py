@@ -27,6 +27,15 @@ else:
 if str(_bootstrap_root) not in sys.path:
     sys.path.insert(0, str(_bootstrap_root))
 
+# Started as a script (``python core/main.py``, which is how Electron and
+# NANO.bat start it), this module is ``__main__``. The area modules split out
+# of it (core/main_phone.py) read the app's shared state from ``core.main``;
+# without this line that import would load a SECOND copy of this whole file,
+# with its own Brain and databases. Registering the running module under its
+# package name first makes ``core.main`` this one.
+if __name__ == "__main__":
+    sys.modules.setdefault("core.main", sys.modules[__name__])
+
 import eel
 import psutil
 from dotenv import load_dotenv
@@ -57,8 +66,9 @@ from core.local_runtime import choose_model
 from core.voice import VoiceEngine, VoiceRuntime, VoiceSessionState, speech_text
 from core import wake_phrase as wake_phrase_mod
 from core import voice_language
-from core import pc_alerts, personality, protocols, voice_setup
+from core import pc_alerts, personality, protocols, speech_engines, voice_local_pack, voice_setup
 from core import screen_watch
+from core import notice_gate, presence, suggestions, weather as weather_mod
 from core.wake_word import WakeWordEngine
 from core.events import EventBus
 from core import confirmation as confirmation_text
@@ -119,19 +129,48 @@ elif memory_stack.migration.get("applied"):
 voice_language.apply(CONFIG.setdefault("voice", {}), i18n.current())
 
 
+#: The speech engine settings.yaml set, read once by _apply_tts_voice.
+_CONFIGURED_TTS_ENGINE: str | None = None
+
+
 def _apply_tts_voice() -> str:
     """The speaking voice the person chose (core/personality.py), when it
-    speaks the interface language; otherwise the language's own voice."""
+    speaks the interface language; otherwise the language's own voice.
+
+    Also copies the speech engine choices (core/speech_engines.py) into the
+    live ``voice.tts`` config the provider reads on every answer: the engine,
+    the offline voice, the ElevenLabs voice and model, the speed and the
+    language."""
     tts = CONFIG.setdefault("voice", {}).setdefault("tts", {})
     chosen = personality.voice_for(i18n.current(), str(user_settings.get("tts_voice", "") or ""))
     target = chosen or voice_language.profile(i18n.current()).tts_voice
     if tts.get("voice") in personality.ALL_VOICES or not tts.get("voice") or chosen:
         tts["voice"] = target
+    tts["language"] = i18n.current()
+    # Fallback: the engine settings.yaml configured, never the live value. That
+    # one may be a choice since reset, which then stuck until NANO restarted.
+    global _CONFIGURED_TTS_ENGINE
+    if _CONFIGURED_TTS_ENGINE is None:
+        _CONFIGURED_TTS_ENGINE = str(tts.get("engine") or "auto")
+    tts["engine"] = str(user_settings.get("tts_engine", "") or _CONFIGURED_TTS_ENGINE or "auto")
+    if tts["engine"] not in speech_engines.ENGINES:
+        tts["engine"] = "auto"
+    tts["local_voice"] = str(user_settings.get("tts_local_voice", "") or "")
+    tts["elevenlabs_voice"] = str(user_settings.get("tts_elevenlabs_voice", "") or "")
+    tts["elevenlabs_model"] = str(user_settings.get("tts_elevenlabs_model", "")
+                                  or speech_engines.DEFAULT_ELEVENLABS_MODEL)
+    stored_speed = user_settings.get("tts_speed", None)
+    if stored_speed is not None:
+        tts["speed"] = f"{speech_engines.parse_speed(stored_speed):+d}%"
     return str(tts.get("voice") or "")
 
 
 _apply_tts_voice()
 voice = VoiceEngine(CONFIG.get("voice", {}))
+# In LOCAL mode the model runs on this PC, and so does the voice: only the
+# offline ones are used (core/speech_engines.py). Read live: brain is created
+# further down.
+voice.tts_provider.local_mode = lambda: getattr(globals().get("brain"), "provider_mode", "AUTO") == "LOCAL"
 # The key the user saved in Settings wins over anything in the environment.
 # secret_store.get_secret() already implements exactly this precedence (the
 # encrypted store first, then NANO_API_KEY / GROQ_API_KEY),
@@ -399,7 +438,7 @@ def _confirmation_card(action_name: str, args: dict) -> tuple[str, dict]:
                 _confirmation_meta(action_name, args))
     except Exception:
         logger.exception("Falha a descrever a confirmação para '%s'", action_name)
-        return (f"O Nano pede autorização para '{action_name}'.",
+        return (f"O NANO pede autorização para '{action_name}'.",
                 {"tool": action_name, "args": {}, "source": "permission_manager"})
 
 
@@ -1639,7 +1678,7 @@ def set_preferred_cloud_provider(provider: str) -> dict:
     chosen = providers.parse_preferred_cloud(provider)
     if str(provider or "").strip().lower() not in providers.CLOUD_PROVIDER_IDS:
         return {"ok": False, "error": "unknown_provider",
-                "detail": tr("'{p0}' não é um provedor cloud do Nano.", p0=provider)}
+                "detail": tr("'{p0}' não é um serviço de IA na nuvem do NANO.", p0=provider)}
 
     result = user_settings.set_value("preferred_cloud", chosen)
     if not result.get("ok"):
@@ -1676,7 +1715,7 @@ def _cloud_provider_id(provider: str) -> str:
 
 def _unknown_provider(provider: str) -> dict:
     return {"ok": False, "error": "unknown_provider",
-            "detail": tr("'{p0}' não é um provedor cloud do Nano.", p0=provider)}
+            "detail": tr("'{p0}' não é um serviço de IA na nuvem do NANO.", p0=provider)}
 
 
 def _store_cloud_model(provider_id: str, key: str, chosen: str) -> None:
@@ -1958,6 +1997,56 @@ def set_local_model(model: str) -> dict:
     return {"ok": True, "model": chosen, "providers": _providers_after_change()}
 
 
+@eel.expose
+def set_local_fast_model(model: str = "") -> dict:
+    """Choose a smaller installed model for short answers, or "" for none.
+
+    The main local model takes ~20 s per answer on a CPU. A 1-2 GB model
+    answers "olá" or a quick question in a few seconds, and Brain uses it only
+    for small talk and plain questions with no tools (Brain._local_model_for).
+    Validated exactly like set_local_model: only a model Ollama really has.
+    """
+    chosen = (model or "").strip()
+    if not chosen:
+        # Take a ticket too: a choice still waiting on Ollama must not land
+        # after this and switch the fast model back on.
+        _begin_selection("local_fast_model")
+        result = user_settings.set_value("local_fast_model", "")
+        if not result.get("ok"):
+            return {"ok": False, "error": result.get("error", "write_failed")}
+        CONFIG.setdefault("local", {})["fast_model"] = ""
+        brain.ollama_fast_model = ""
+        return {"ok": True, "model": ""}
+    if not brain.local_enabled:
+        return {"ok": False, "error": "local_disabled",
+                "detail": tr("Os modelos locais estão desativados; ativa-os para escolher um.")}
+    base_url = brain.ollama_url.removesuffix("/api/chat")
+    ticket = _begin_selection("local_fast_model")
+    try:
+        status = _off_hub(ollama_service.STATUS.measure, brain.ollama_model, base_url,
+                          max_age=ollama_service.STATUS_TTL_SECONDS,
+                          timeout=_LOCAL_MODEL_CHECK_SECONDS)
+    except TimeoutError:
+        status = {"state": ollama_service.OllamaState.UNKNOWN}
+    if status.get("state") == ollama_service.OllamaState.UNKNOWN:
+        return {"ok": False, "error": "ollama_status_unknown",
+                "detail": tr("Ainda não foi possível confirmar os modelos do Ollama; tenta novamente dentro de momentos.")}
+    if not status.get("ollamaUp"):
+        return {"ok": False, "error": "ollama_unavailable",
+                "detail": tr("O Ollama não está a responder; não é possível validar o modelo.")}
+    if not ollama_service.model_installed(chosen, list(status.get("installed") or [])):
+        return {"ok": False, "error": "model_not_installed"}
+    if not _selection_is_latest("local_fast_model", ticket):
+        return _superseded()
+    result = user_settings.set_value("local_fast_model", chosen)
+    if not result.get("ok"):
+        return {"ok": False, "error": result.get("error", "write_failed")}
+    CONFIG.setdefault("local", {})["fast_model"] = chosen
+    brain.ollama_fast_model = chosen
+    logger.info("Modelo local rapido: %s", chosen)
+    return {"ok": True, "model": chosen}
+
+
 local_downloader = local_setup.Downloader()
 _LOCAL_HARDWARE: dict | None = None
 
@@ -1994,6 +2083,7 @@ def get_local_setup() -> dict:
                    "up": bool(status.get("ollamaUp")),
                    "installed": installed,
                    "currentModel": brain.ollama_model,
+                   "fastModel": getattr(brain, "ollama_fast_model", ""),
                    "downloadUrl": local_setup.OLLAMA_DOWNLOAD_URL},
         "download": local_downloader.status(),
     }
@@ -2167,11 +2257,24 @@ def get_settings() -> dict:
             "eventAlerts": user_settings.get("proactive_event_alerts", True) is not False,
             "leadMinutes": user_settings.get("proactive_event_lead_minutes", proactive.DEFAULT_LEAD_MINUTES),
             "prep": user_settings.get("proactive_prep", True) is not False,
+            **{key: user_settings.get(f"proactive_{key}", default) for key, default in (
+                ("level", notice_gate.DEFAULT_LEVEL), ("speak", notice_gate.DEFAULT_SPEAK),
+                ("quiet_start", notice_gate.DEFAULT_QUIET_START),
+                ("quiet_end", notice_gate.DEFAULT_QUIET_END))},
+            "quietEnabled": user_settings.get("proactive_quiet_enabled", True) is not False,
+            "respectFullscreen": user_settings.get("proactive_respect_fullscreen", True) is not False,
+            "holdWhenAway": user_settings.get("proactive_hold_when_away", True) is not False,
+            "suggestions": user_settings.get("proactive_suggestions", True) is not False,
+            "habits": user_settings.get("proactive_habits", True) is not False,
+            "bedtime": user_settings.get("proactive_bedtime", True) is not False,
+            "breaks": user_settings.get("proactive_breaks", False) is True,
+            "weather": user_settings.get("proactive_weather", True) is not False,
+            "weatherCity": str(user_settings.get("weather_city", "") or ""),
         },
         "personality": {**personality.settings(),
                         "voices": personality.voice_options(i18n.current())},
         "pcAlerts": {key: user_settings.get(f"pc_alerts_{key}", True) is not False
-                     for key in ("battery", "disk", "network", "downloads")},
+                     for key in pc_alerts.ALERT_KEYS},
         "stored": user_settings.all_settings(),
         "runtime": get_runtime_info(),
         "language": i18n.describe(),
@@ -2203,7 +2306,9 @@ def get_preferences() -> dict:
     stored = user_settings.all_settings()
     theme = stored.get("theme")
     return {
-        "theme": theme if theme in {"system", "dark", "light"} else "system",
+        # Dark unless the person picked otherwise. "system" is stored only when
+        # they chose it, so following Windows stays a choice.
+        "theme": theme if theme in {"system", "dark", "light"} else "dark",
         "reduceMotion": stored.get("reduce_motion") is True,
         "displayName": str(stored.get("display_name") or "").strip(),
         "advancedMode": stored.get("advanced_mode") is True,
@@ -2310,6 +2415,16 @@ def update_setting(key: str, value) -> dict:
         index = None if value in (None, "", -1) else int(value)
         voice_cfg.setdefault("microphone", {})["device_index"] = index
         voice.input_provider.device_index = index
+        voice.input_provider.device_problem = None
+        # "Ei Nano" keeps ONE open stream: without a restart it went on
+        # recording from the old microphone until NANO was closed.
+        if engine.running:
+            voice.wake_phrase_provider.stop()
+            thread = getattr(engine, "_thread", None)
+            if thread is not None:
+                thread.join(timeout=5.0)
+            _start_wake_phrase()
+            _emit_wake_state()
     elif key in ("groq_fast_model", "groq_complex_model",
                  "google_fast_model", "google_complex_model",
                  "mistral_fast_model", "mistral_complex_model"):
@@ -2343,8 +2458,16 @@ def update_setting(key: str, value) -> dict:
         if value:
             # Conversations that happened while it was off get their recaps now.
             memory_stack._defer(memory_stack.backfill_recaps)  # noqa: SLF001
-    elif key == "tts_voice":
+    elif key == "reduce_motion":
+        # The island is another window: it cannot see the app's own page.
+        _desktop_emit("ui_motion", {"reduceMotion": value is True})
+    elif key == "tts_voice" or key in speech_engines.KEYS:
         _apply_tts_voice()
+        # A new choice gets a fresh start: no engine stays skipped because of
+        # a failure that happened under the old one.
+        voice.tts_provider.chain.reset()
+        voice.tts_provider.refresh()
+        _warm_local_voice()
 
     return {"ok": True, "key": key, "value": value, "settings": get_settings()}
 
@@ -2479,7 +2602,17 @@ def test_microphone(seconds: int = 3) -> dict:
     detected = rms >= threshold and speech_filter.voiced_ratio(
         audio, silence_rms=threshold) >= gate.min_voiced_ratio
 
-    if detected:
+    muted = _wake_phrase.microphone_muted() is True
+    if voice.input_provider.device_problem == "not_recording":
+        # The chosen microphone hands back junk (a DirectSound copy of the
+        # headset on Simão's PC): its "level" looked like a loud voice.
+        detail = tr("O microfone escolhido não está a gravar de verdade: o NANO passou a usar o "
+                    "microfone predefinido do Windows. Em Microfone escolhe \"Predefinido do sistema\".")
+        detected = False
+    elif muted and not detected:
+        detail = tr("O microfone está em silêncio no Windows ou no headset. Tira o silêncio "
+                    "(botão do headset ou Definições de Som do Windows) e testa outra vez.")
+    elif detected:
         detail = tr("Voz detetada (nível {p0:.0f}, limiar {p1:.0f}).", p0=rms, p1=threshold)
     elif rms < max(2.0, gate.noise_floor):
         detail = (tr("O microfone não está a receber áudio nenhum. Verifica o dispositivo de entrada e o nível de captura no Windows."))
@@ -2493,6 +2626,8 @@ def test_microphone(seconds: int = 3) -> dict:
         "voicedRatio": round(ratio, 3),
         "threshold": round(threshold, 1),
         "noiseFloor": round(gate.noise_floor, 1),
+        "microphoneMuted": muted,
+        "deviceProblem": voice.input_provider.device_problem,
         "detail": detail,
     }
 
@@ -2985,7 +3120,17 @@ async def _run_protocol(protocol: dict) -> None:
         result = {"ok": False, "id": protocol.get("id"), "name": protocol.get("name"),
                   "message": tr("O protocolo “{name}” falhou.", name=protocol.get("name", "")),
                   "steps": []}
+    _protocol_finished(result)
+
+
+def _protocol_finished(result: dict) -> None:
+    """A protocol ran (window, chat, voice or a routine): show the outcome on
+    Modos and remember the day and time for the habit suggestions."""
     _notify_ui("on_work_mode_done", result)
+    try:
+        suggestion_engine.record_protocol(result.get("id"))
+    except Exception:
+        logger.debug("Não consegui registar o protocolo", exc_info=True)
 
 
 @eel.expose
@@ -3004,7 +3149,7 @@ def run_protocol(protocol_id: str) -> dict:
 
 
 # A protocol said in the chat or by voice also shows its result on Modos.
-brain.on_protocol_done = lambda result: _notify_ui("on_work_mode_done", result)
+brain.on_protocol_done = lambda result: _protocol_finished(result)
 
 
 # ── Speech pack: NANO ready to listen, in one click ────────────────────────
@@ -3088,6 +3233,231 @@ def start_voice_setup() -> dict:
     return speech_pack.start(on_ready=_speech_pack_ready)
 
 
+# ── NANO's speaking voice: engines, offline voice, ElevenLabs ──────────────
+# Settings → Voz → "Voz do NANO". See core/speech_engines.py and
+# core/voice_local_pack.py. None of this is a tool: the model only ever gives
+# the text that is read.
+
+local_voice_pack = voice_local_pack.LocalVoicePack(language=i18n.current)
+
+#: What "Ouvir" reads, per language.
+VOICE_PREVIEW_TEXT = {
+    "pt-PT": "Olá, eu sou o NANO. Está tudo pronto: diz-me o que precisas e eu trato disso.",
+    "en": "Hello, I'm NANO. Everything is ready: tell me what you need and I'll take care of it.",
+}
+_ENGINE_LABELS = {
+    "auto": "Automática (recomendado)",
+    "edge": "Microsoft neural (online, grátis)",
+    "local": "Voz offline natural (no teu PC)",
+    "elevenlabs": "ElevenLabs (premium, a tua chave)",
+    "windows": "Voz do Windows (básica)",
+}
+_ELEVENLABS_SECRET = "elevenlabs_api_key"
+
+
+def _local_voice_ready(_model: str = "") -> None:
+    voice.tts_provider.chain.reset("local")
+    voice.tts_provider.refresh()
+    logger.info("Voz offline instalada e disponível.")
+    _warm_local_voice()
+
+
+def _warm_local_voice() -> None:
+    """Load the offline voice in the background when it will be used first
+    (chosen, or LOCAL mode), so the first answer does not wait."""
+    provider = voice.tts_provider
+    try:
+        request = provider.request()
+    except Exception:
+        return
+    if provider.chain.order(request)[:1] != ["local"]:
+        return
+    engine = provider.chain.engines.get("local")
+    if isinstance(engine, speech_engines.LocalEngine):
+        threading.Thread(target=engine.warm, args=(request.language,),
+                         name="nano-voice-warm", daemon=True).start()
+
+
+try:
+    _warm_local_voice()
+except Exception:  # never let the voice stop NANO from starting
+    logger.debug("Voz offline não pré-carregada", exc_info=True)
+
+
+@eel.expose
+def get_speech_settings() -> dict:
+    """Everything the "Voz do NANO" card shows. Keys are described, never sent."""
+    provider = voice.tts_provider
+    try:
+        request = provider.request()
+        language = request.language
+        chain = provider.chain.status(request)
+        pack = local_voice_pack.status()
+    except Exception:
+        logger.exception("Estado da voz indisponível")
+        return {"ok": False, "error": "status_failed"}
+    return {
+        "ok": True,
+        "language": language,
+        "engine": request.engine,
+        "engines": [{"id": engine, "label": tr(_ENGINE_LABELS[engine]),
+                     "available": engine == "auto" or bool(chain["engines"].get(engine, {}).get("available"))}
+                    for engine in speech_engines.ENGINES],
+        "edgeVoice": str(user_settings.get("tts_voice", "") or ""),
+        "edgeVoices": personality.voice_options(language),
+        "localVoice": speech_engines.local_voice_for(request),
+        "localVoices": speech_engines.local_voice_options(language),
+        "elevenlabs": {"key": secret_store.describe(_ELEVENLABS_SECRET),
+                       "voice": request.elevenlabs_voice,
+                       "model": request.elevenlabs_model,
+                       "models": list(speech_engines.ELEVENLABS_MODELS)},
+        "speed": request.speed,
+        "localMode": request.local_mode,
+        "localPack": pack,
+        "status": chain,
+    }
+
+
+def _run_on_voice_loop(coro, timeout: float):
+    future = asyncio.run_coroutine_threadsafe(coro, _get_or_create_loop())
+    try:
+        return future.result(timeout)
+    except Exception:
+        future.cancel()
+        raise
+
+
+@eel.expose
+def preview_voice(engine: str = "") -> dict:
+    """The "Ouvir" button: read a sample with the chosen engine, and say which spoke."""
+    if engine and engine not in speech_engines.ENGINES:
+        return {"ok": False, "error": "invalid_engine"}
+    if voice_runtime.turn_status().get("active"):
+        return {"ok": False, "error": "voice_busy",
+                "detail": tr("O NANO está a meio de uma conversa por voz.")}
+    provider = voice.tts_provider
+    provider.refresh()
+    if not provider.online:
+        return {"ok": False, "error": "tts_unavailable",
+                "detail": tr("A voz do NANO não está disponível neste PC.")}
+    request = provider.request()
+    if engine:
+        request.engine = engine
+        provider.chain.reset(None if engine == "auto" else engine)
+    text = VOICE_PREVIEW_TEXT.get(request.language, VOICE_PREVIEW_TEXT["en"])
+
+    def _speak() -> bool:
+        return bool(_run_on_voice_loop(provider.speak(text, request=request), timeout=40.0))
+
+    voice.stop_playback()
+    try:
+        spoke = _off_hub(_speak, timeout=45.0)
+    except Exception as exc:
+        logger.warning("Exemplo de voz falhou: %s", type(exc).__name__)
+        spoke = False
+    used = provider.chain.last_engine
+    # What NANO meant to use: in LOCAL mode an online choice is set aside, and
+    # "the chosen voice did not answer" would be false.
+    wanted = "auto" if request.engine not in provider.chain.order(request) else request.engine
+    return {
+        "ok": spoke,
+        "engine": used,
+        "voice": provider.chain.last_voice,
+        "fellBack": bool(spoke and wanted != "auto" and used and used != wanted),
+        "detail": "" if spoke else (
+            tr("No modo Local o NANO só usa vozes deste PC, e nenhuma conseguiu falar. Instala a voz offline.")
+            if request.local_mode else
+            tr("Nenhuma voz conseguiu falar. Verifica a ligação à internet ou instala a voz offline.")),
+        "status": provider.chain.status(request),
+    }
+
+
+@eel.expose
+def get_local_voice_setup() -> dict:
+    try:
+        status = local_voice_pack.status()
+    except Exception:
+        logger.exception("Estado da voz offline indisponível")
+        return {"ok": False, "error": "status_failed"}
+    if status.get("ready") and not voice.tts_provider.chain.engines["local"].available():
+        _local_voice_ready()
+    return {"ok": True, **status}
+
+
+@eel.expose
+def start_local_voice_setup() -> dict:
+    """The "Instalar voz offline" button. Progress: get_local_voice_setup()["install"]."""
+    return local_voice_pack.start(on_ready=_local_voice_ready)
+
+
+def _clean_voice_key(api_key: str) -> str | None:
+    key = str(api_key or "").strip()
+    if not 16 <= len(key) <= 200 or any(ch.isspace() or ord(ch) < 33 or ord(ch) > 126 for ch in key):
+        return None
+    return key
+
+
+@eel.expose
+def set_elevenlabs_api_key(api_key: str) -> dict:
+    """Save the person's ElevenLabs key (encrypted), then check it by listing voices."""
+    key = _clean_voice_key(api_key)
+    if key is None:
+        return {"ok": False, "error": "invalid_key", "detail": tr("A chave não parece válida.")}
+    # Only the stored key: putting back the ENVIRONMENT's key after a refusal
+    # would copy it into the encrypted store, where removing the variable no
+    # longer removes it.
+    previous = secret_store.get_stored_secret(_ELEVENLABS_SECRET)
+    if not secret_store.set_secret(_ELEVENLABS_SECRET, key):
+        return {"ok": False, "error": "store_failed", "detail": tr("Não consegui guardar a chave.")}
+    engine = voice.tts_provider.chain.engines["elevenlabs"]
+    voice.tts_provider.chain.reset("elevenlabs")
+    voice.tts_provider.refresh()
+    try:
+        voices = _off_hub(lambda: _run_on_voice_loop(engine.list_voices(), timeout=15.0), timeout=20.0)
+    except speech_engines.SynthesisError as exc:
+        if exc.reason == "auth":
+            if previous:
+                secret_store.set_secret(_ELEVENLABS_SECRET, previous)
+            else:
+                secret_store.delete_secret(_ELEVENLABS_SECRET)
+            voice.tts_provider.refresh()
+            return {"ok": False, "error": "auth", "detail": tr("A ElevenLabs recusou esta chave.")}
+        return {"ok": True, "verified": False, "voices": [], "key": secret_store.describe(_ELEVENLABS_SECRET),
+                "detail": tr("Chave guardada, mas não consegui falar com a ElevenLabs agora.")}
+    except Exception:
+        return {"ok": True, "verified": False, "voices": [], "key": secret_store.describe(_ELEVENLABS_SECRET),
+                "detail": tr("Chave guardada, mas não consegui falar com a ElevenLabs agora.")}
+    return {"ok": True, "verified": True, "voices": voices, "key": secret_store.describe(_ELEVENLABS_SECRET)}
+
+
+@eel.expose
+def remove_elevenlabs_api_key() -> dict:
+    secret_store.delete_secret(_ELEVENLABS_SECRET)
+    voice.tts_provider.chain.reset("elevenlabs")
+    voice.tts_provider.refresh()
+    if str(user_settings.get("tts_engine", "") or "") == "elevenlabs":
+        user_settings.set_value("tts_engine", "auto")
+        _apply_tts_voice()
+    return {"ok": True, "key": secret_store.describe(_ELEVENLABS_SECRET)}
+
+
+@eel.expose
+def list_elevenlabs_voices() -> dict:
+    engine = voice.tts_provider.chain.engines["elevenlabs"]
+    if not engine.available():
+        return {"ok": False, "error": "no_key", "voices": []}
+    try:
+        voices = _off_hub(lambda: _run_on_voice_loop(engine.list_voices(), timeout=15.0), timeout=20.0)
+    except speech_engines.SynthesisError as exc:
+        detail = (tr("A ElevenLabs recusou esta chave.") if exc.reason == "auth"
+                  else tr("Não consegui falar com a ElevenLabs agora."))
+        return {"ok": False, "error": exc.reason, "voices": [], "detail": detail}
+    except Exception:
+        return {"ok": False, "error": "network", "voices": [],
+                "detail": tr("Não consegui falar com a ElevenLabs agora.")}
+    return {"ok": True, "voices": voices}
+
+
 # ── Agenda page: reminders and calendar events ─────────────────────────────
 # The user's own edits to Nano's own data, like the Memória page. Not model
 # tools; see core/agenda.py.
@@ -3165,6 +3535,11 @@ def erase_all_data(confirmation: str = "") -> dict:
 
     # What the briefing already said, and which events it announced.
     proactive_scheduler.forget()
+    # Silence, muted kinds and the notice history; routines and habit times;
+    # the weather cache (it holds the city's coordinates).
+    notice_gate_instance.forget()
+    suggestion_engine.forget()
+    weather_service.forget()
     # The person's protocols are their own data too.
     protocols.STORE.forget()
     screen_watch.WATCHER.stop()
@@ -3306,7 +3681,11 @@ def get_system_readiness() -> dict:
         "emergencyStop": permission_manager.is_emergency_stopped(),
         "autonomyMode": permission_manager.policy_engine.autonomy_mode.value,
         "browser": {"state": "EXPERIMENTAL"},
-        "vision": {"state": "NOT_AVAILABLE"},
+        # Vision exists (attached pictures, the phone camera, the screen). Only
+        # the screen is opt-in; who can see is asked when a picture is read,
+        # never from this 4-second poll.
+        "vision": {"state": "UNKNOWN",
+                   "screenEnabled": user_settings.get("screen_vision_enabled", False) is True},
     }
 
 
@@ -3423,70 +3802,57 @@ def get_system_stats() -> dict:
 
 
 # ===========================================================================
-#  NANO ON THE PHONE
+#  NANO ON THE PHONE  ->  core/main_phone.py
 # ===========================================================================
-# The phone app is a remote for this NANO (core/mobile_link.py explains the
-# pairing and the encryption, core/mobile_server.py the network side). The
-# methods below are the WHOLE surface a paired phone has: each is a thin,
-# typed wrapper over the same function the PC window calls, so a message sent
-# from the phone is answered by the same Brain, with the same memory, and every
-# tool it triggers goes through the same policy, guardrails and approvals.
-# Nothing here changes settings, keys, permissions or the emergency stop.
-
-def _mobile_pair_requested(info: dict) -> None:
-    _notify_ui("on_mobile_pair_request", info)
-
-
-MOBILE = mobile_link.MobileLink(on_pair_request=_mobile_pair_requested)
-_MOBILE_SERVER: mobile_server.MobileServer | None = None
-_MOBILE_LOCK = threading.Lock()
-_SECRETISH = re.compile(r"secret|token|password|key|credential", re.I)
-
-
-def _mobile_relay_wanted() -> bool:
-    """Should the PC sit in its relay room right now? (core/mobile_relay.py)
-
-    Only while phone access is on and listening, "Away from home" is on, and
-    there is something to serve: a paired phone, or a QR code on the screen.
-    """
-    if not MOBILE.active:
-        return False
-    if user_settings.get("mobile_relay_enabled", True) is False:
-        return False
-    return MOBILE.devices.has_devices() or MOBILE.pairing_open()
-
-
-_MOBILE_RELAY = mobile_relay.RelayClient(MOBILE, _mobile_relay_wanted)
-
-
-def _mobile_port() -> int:
-    try:
-        port = int(os.getenv("NANO_MOBILE_PORT") or 0)
-    except ValueError:
-        port = 0
-    return port if 1024 <= port <= 65535 else mobile_link.DEFAULT_PORT
-
-
-def _mobile_confirm_listener(phase: str, request_id: str, message, meta) -> bool:
-    """Show the PC's approval requests on the phone too, and take them down."""
-    if phase == "resolved":
-        # Both screens take the card down, whichever one answered it.
-        _notify_ui("on_confirm_resolved", request_id)
-        return True
-    server = _MOBILE_SERVER
-    if server is None or not server.running or not MOBILE.devices.has_devices():
-        return False
-    meta = dict(meta or {})
-    args = meta.get("args") if isinstance(meta.get("args"), dict) else {}
-    meta["args"] = {str(k): str(v)[:200] for k, v in args.items()
-                    if not str(k).startswith("_") and not _SECRETISH.search(str(k))}
-    for key in ("_task_id", "_pc_target"):
-        meta.pop(key, None)
-    MOBILE.publish("on_confirm_request", request_id, str(message or "")[:600], meta)
-    return True
-
-
-guardrails.add_confirm_listener(_mobile_confirm_listener)
+# The phone's whole surface moved to its own module (2026-11-25 review: this
+# file was 5,500 lines). Re-exported here so core.main.MOBILE, the eel
+# functions and every existing caller keep working. The phone server itself
+# is core.main_phone._MOBILE_SERVER: it is rebound when access is switched,
+# so read it there, never through a copy in this module.
+from core import main_phone  # noqa: E402
+from core.main_phone import (  # noqa: E402,F401
+    MOBILE,
+    _MOBILE_LOCK,
+    _MOBILE_RELAY,
+    _SECRETISH,
+    _mobile_pair_requested,
+    _mobile_relay_wanted,
+    _mobile_port,
+    _mobile_confirm_listener,
+    _text,
+    _m_hello,
+    _m_status,
+    _m_chat_send,
+    _m_camera_respond,
+    _m_chat_retry,
+    _m_chat_history,
+    _m_conversations_list,
+    _m_conversations_open,
+    _m_conversations_create,
+    _m_conversations_delete,
+    _m_confirm,
+    _m_agenda,
+    _m_agenda_add_reminder,
+    _m_agenda_delete_reminder,
+    _m_agenda_add_event,
+    _m_agenda_delete_event,
+    _m_memory_list,
+    _m_memory_add,
+    _m_memory_delete,
+    _m_relay_info,
+    _camera_ready,
+    _apply_mobile_access,
+    _qr_svg,
+    _mobile_missing_packages,
+    get_mobile_status,
+    set_mobile_access,
+    mobile_start_pairing,
+    set_mobile_relay,
+    mobile_pairing_state,
+    mobile_decide_pairing,
+    mobile_cancel_pairing,
+    mobile_remove_device,
+)
 
 
 def _island_confirm_listener(phase: str, request_id: str, message, meta) -> bool:
@@ -3513,322 +3879,6 @@ def _island_confirm_listener(phase: str, request_id: str, message, meta) -> bool
 
 
 guardrails.add_confirm_listener(_island_confirm_listener)
-
-
-def _text(value, limit: int) -> str:
-    return str(value if value is not None else "")[:limit]
-
-
-def _m_hello() -> dict:
-    try:
-        name = (user_settings.get("display_name") or "").strip()
-    except Exception:
-        name = ""
-    return {"pcName": mobile_link.pc_name(), "version": nano_version.display(),
-            "language": i18n.current(), "displayName": name,
-            "protocol": mobile_link.PROTOCOL, "methods": MOBILE.methods(),
-            # What this PC understands beyond the methods: "camera" = chat.send
-            # takes a photo, and camera requests arrive on the feed.
-            "features": ["camera"]}
-
-
-def _m_status() -> dict:
-    try:
-        route = (describe_providers(stale_ok=True) or {}).get("route") or {}
-    except Exception:
-        route = {}
-    return {"route": {"provider": route.get("provider"), "model": route.get("model"),
-                      "usable": bool(route.get("usable")), "fallback": bool(route.get("fallback"))},
-            "emergencyStop": bool(get_emergency_stop_state().get("enabled"))}
-
-
-def _m_chat_send(text: str = "", msgId: str = "", photo: dict | None = None) -> dict:  # noqa: N803 - wire name
-    """A message from the phone, optionally with ONE photo from its camera.
-
-    The photo is the person's own request (they pressed the camera button and
-    the shutter): it goes through the same path as a picture attached on the
-    PC -- described by a vision model, local first, and only the description is
-    kept (core/attachments.py, core/phone_camera.py).
-    """
-    msg_id = _text(msgId, 64) or None
-    if msg_id and not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", msg_id):
-        msg_id = None
-    attachments = None
-    if photo is not None:
-        if not isinstance(photo, dict) or not isinstance(photo.get("data"), str):
-            return {"ok": False, "accepted": False, "error": "bad_attachments"}
-        # A plain name on purpose: "foto da câmara" in the turn's text would
-        # offer the model the camera tool, which would ask for ANOTHER photo.
-        attachments = [{"name": tr("foto") + ".jpg", "kind": "image", "camera": True,
-                        "mime": _text(photo.get("mime"), 32).lower(), "data": photo["data"]}]
-    return send_message(_text(text, 8000), msg_id, attachments)
-
-
-def _m_camera_respond(requestId: str = "", declined: bool = False,  # noqa: N803 - wire names
-                      data: str = "", mime: str = "") -> dict:
-    """The phone's answer to NANO asking to see: one photo, or no."""
-    return phone_camera.BROKER.respond(_text(requestId, 64), declined=declined is True,
-                                       data=data if isinstance(data, str) else "",
-                                       mime=_text(mime, 32))
-
-
-def _m_chat_retry(text: str = "", msgId: str = "") -> dict:  # noqa: N803
-    msg_id = _text(msgId, 64) or None
-    if msg_id and not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", msg_id):
-        msg_id = None
-    return retry_last_turn(_text(text, 8000), msg_id)
-
-
-def _m_chat_history() -> dict:
-    messages = get_conversation_history() or []
-    rows = [{"id": m.get("id"), "role": m.get("role"), "content": _text(m.get("content"), 20000),
-             "timestamp": m.get("timestamp")}
-            for m in messages if m.get("role") in ("user", "assistant")]
-    return {"activeId": memory_stack.active_conversation_id if memory_stack.ready else None,
-            "messages": rows[-100:]}
-
-
-def _m_conversations_list(query: str = "") -> dict:
-    result = list_conversations(_text(query, 200), 60)
-    rows = [{"id": t.get("id"), "title": t.get("title"), "updatedAt": t.get("updatedAt") or t.get("updated_at"),
-             "pinned": bool(t.get("pinned")), "project": t.get("project") or ""}
-            for t in result.get("conversations", [])]
-    return {"ok": result.get("ok", False), "conversations": rows, "activeId": result.get("activeId")}
-
-
-def _m_conversations_open(id: str = "") -> dict:  # noqa: A002 - wire name
-    result = _from_phone(open_conversation, _text(id, 80))
-    if not result.get("ok"):
-        return {"ok": False, "error": result.get("error")}
-    return {"ok": True, **_m_chat_history()}
-
-
-def _m_conversations_create() -> dict:
-    result = _from_phone(create_conversation)
-    return {"ok": bool(result.get("ok")), "activeId": (result.get("conversation") or {}).get("id")}
-
-
-def _m_conversations_delete(id: str = "") -> dict:  # noqa: A002
-    result = _from_phone(delete_conversation, _text(id, 80))
-    return {"ok": bool(result.get("ok")), "activeId": memory_stack.active_conversation_id
-            if memory_stack.ready else None}
-
-
-def _m_confirm(requestId: str = "", confirmed: bool = False) -> dict:  # noqa: N803
-    return confirm_action(_text(requestId, 64), confirmed is True)
-
-
-def _m_agenda(days: int = 30) -> dict:
-    try:
-        days = max(1, min(90, int(days)))
-    except (TypeError, ValueError):
-        days = 30
-    return get_agenda(days)
-
-
-def _m_agenda_add_reminder(text: str = "", when: str = "", repeat: str = "") -> dict:
-    return agenda_create_reminder(_text(text, 300), _text(when, 64), _text(repeat, 16) or None)
-
-
-def _m_agenda_delete_reminder(id: int = 0) -> dict:  # noqa: A002
-    return agenda_delete_reminder(id)
-
-
-def _m_agenda_add_event(title: str = "", start: str = "", end: str = "", location: str = "") -> dict:
-    return agenda_create_event(_text(title, 200), _text(start, 64), _text(end, 64) or None,
-                               _text(location, 200))
-
-
-def _m_agenda_delete_event(id: int = 0) -> dict:  # noqa: A002
-    return agenda_delete_event(id)
-
-
-def _m_memory_list(query: str = "") -> dict:
-    result = list_memories(_text(query, 200), "", "active", 150)
-    rows = [{"id": m.get("id"), "text": m.get("text"), "kind": m.get("kind"),
-             "pinned": bool(m.get("pinned")), "updatedAt": m.get("updated_at") or m.get("updatedAt")}
-            for m in result.get("memories", [])]
-    return {"ok": result.get("ok", False), "memories": rows}
-
-
-def _m_memory_add(text: str = "") -> dict:
-    return create_memory(_text(text, 1000), "fact", 3, [])
-
-
-def _m_memory_delete(id: str = "") -> dict:  # noqa: A002
-    return delete_memory(_text(id, 80))
-
-
-def _m_relay_info() -> dict | None:
-    """Where this PC waits away from home, for a phone paired before it had a
-    relay. Asked over the sealed link, so only a paired phone ever learns it."""
-    if user_settings.get("mobile_relay_enabled", True) is False:
-        return None
-    room = _MOBILE_RELAY.room()
-    return {"url": mobile_relay.relay_url(), "room": room} if room else None
-
-
-for _name, _fn in {
-    "hello": _m_hello,
-    "relay.info": _m_relay_info,
-    "status": _m_status,
-    "chat.send": _m_chat_send,
-    "chat.retry": _m_chat_retry,
-    "chat.history": _m_chat_history,
-    "conversations.list": _m_conversations_list,
-    "conversations.open": _m_conversations_open,
-    "conversations.create": _m_conversations_create,
-    "conversations.delete": _m_conversations_delete,
-    "confirm.respond": _m_confirm,
-    "camera.respond": _m_camera_respond,
-    "agenda.get": _m_agenda,
-    "agenda.addReminder": _m_agenda_add_reminder,
-    "agenda.deleteReminder": _m_agenda_delete_reminder,
-    "agenda.addEvent": _m_agenda_add_event,
-    "agenda.deleteEvent": _m_agenda_delete_event,
-    "memory.list": _m_memory_list,
-    "memory.add": _m_memory_add,
-    "memory.delete": _m_memory_delete,
-}.items():
-    MOBILE.register(_name, _fn)
-
-
-def _camera_ready() -> bool:
-    server = _MOBILE_SERVER
-    return bool(MOBILE.active and server is not None and server.running and MOBILE.devices.has_devices())
-
-
-phone_camera.BROKER.configure(publish=MOBILE.publish, ready=_camera_ready,
-                              seen_by=phone_camera._seen_by)
-
-
-def _apply_mobile_access(enabled: bool) -> dict:
-    """Start or stop the phone server. Returns the new status."""
-    global _MOBILE_SERVER
-    with _MOBILE_LOCK:
-        if enabled:
-            if _MOBILE_SERVER is None:
-                _MOBILE_SERVER = mobile_server.MobileServer(MOBILE, _mobile_port())
-            MOBILE.active = bool(_MOBILE_SERVER.start())
-            if MOBILE.active:
-                _MOBILE_RELAY.start()
-        else:
-            MOBILE.active = False
-            MOBILE.cancel_pairing()
-            phone_camera.BROKER.cancel()
-            _MOBILE_RELAY.poke()          # it sees access is off and leaves
-            if _MOBILE_SERVER is not None:
-                _MOBILE_SERVER.stop()
-            # Nothing said while access is off is kept for the phone, and what
-            # was buffered before goes too.
-            MOBILE.feed.clear()
-    return get_mobile_status()
-
-
-def _qr_svg(text: str) -> str:
-    try:
-        import segno
-    except ImportError:
-        return ""
-    import io
-    buffer = io.BytesIO()
-    segno.make(text, error="m").save(buffer, kind="svg", scale=6, border=2,
-                                     dark="#000000", light="#ffffff", xmldecl=False,
-                                     svgns=True, nl=False)
-    return buffer.getvalue().decode("utf-8")
-
-
-def _mobile_missing_packages() -> list[str]:
-    """Packages phone access needs that this Python does not have yet.
-
-    An install updated by copying files keeps its old interpreter packages, so
-    the panel names the command instead of failing at the first pairing.
-    """
-    import importlib.util
-    return [name for name in ("cryptography", "segno") if importlib.util.find_spec(name) is None]
-
-
-@eel.expose
-def get_mobile_status() -> dict:
-    """Settings → Phone: is access on, is it listening, which phones are paired."""
-    server = _MOBILE_SERVER
-    return {
-        "ok": True,
-        "missing": _mobile_missing_packages(),
-        "enabled": user_settings.get("mobile_access_enabled", False) is True,
-        "running": bool(server and server.running),
-        "error": (server.error if server else "") or "",
-        "port": server.port if server else _mobile_port(),
-        "addresses": mobile_link.local_addresses(),
-        "devices": MOBILE.devices.list(),
-        "pcName": mobile_link.pc_name(),
-        "relay": {**_MOBILE_RELAY.info(),
-                  "enabled": user_settings.get("mobile_relay_enabled", True) is not False},
-    }
-
-
-@eel.expose
-def set_mobile_access(enabled: bool) -> dict:
-    if enabled is True and _mobile_missing_packages():
-        return {**get_mobile_status(), "ok": False, "error": "missing_packages"}
-    result = user_settings.set_value("mobile_access_enabled", enabled is True)
-    if not result.get("ok"):
-        return {"ok": False, "error": "invalid_value"}
-    return _apply_mobile_access(enabled is True)
-
-
-@eel.expose
-def mobile_start_pairing() -> dict:
-    """A fresh QR code. Only while phone access is on and listening."""
-    server = _MOBILE_SERVER
-    if server is None or not server.running:
-        return {"ok": False, "error": "access_off"}
-    relay = None
-    room = _MOBILE_RELAY.room() if user_settings.get("mobile_relay_enabled", True) is not False else None
-    if room:
-        relay = {"url": mobile_relay.relay_url(), "room": room}
-    result = MOBILE.start_pairing(server.port, relay=relay)
-    result["qrSvg"] = _qr_svg(result["link"])
-    _MOBILE_RELAY.poke()              # a QR on screen: be reachable for it
-    return result
-
-
-@eel.expose
-def set_mobile_relay(enabled: bool) -> dict:
-    """Settings → Phone → Away from home. On by default; off keeps NANO home-only."""
-    result = user_settings.set_value("mobile_relay_enabled", enabled is True)
-    if not result.get("ok"):
-        return {"ok": False, "error": "invalid_value"}
-    _MOBILE_RELAY.poke()
-    return get_mobile_status()
-
-
-@eel.expose
-def mobile_pairing_state(session_id: str) -> dict:
-    return MOBILE.pairing_state(str(session_id or ""))
-
-
-@eel.expose
-def mobile_decide_pairing(session_id: str, approve: bool) -> dict:
-    """The yes or no on the PC. A phone can never answer this for itself."""
-    return MOBILE.decide_pairing(str(session_id or ""), approve is True)
-
-
-@eel.expose
-def mobile_cancel_pairing() -> dict:
-    MOBILE.cancel_pairing()
-    return {"ok": True}
-
-
-@eel.expose
-def mobile_remove_device(device_id: str) -> dict:
-    removed = MOBILE.devices.remove(str(device_id or ""))
-    if removed and not MOBILE.devices.has_devices():
-        # No phone left: the next pairing gets a fresh relay room, so a phone
-        # removed today does not even know where to knock tomorrow.
-        _MOBILE_RELAY.token.forget()
-    _MOBILE_RELAY.poke()
-    return {"ok": removed, "devices": MOBILE.devices.list()}
 
 
 _NOOP_CALLBACK = lambda *_args: None
@@ -3917,7 +3967,12 @@ def _emit_stream_chunk(msg_id: str, chunk: str):
 
 def _emit_stream_end(msg_id: str, result: dict):
     _notify_ui("on_stream_end", msg_id, result)
-    _desktop_emit("chat_activity", {"phase": "done"})
+    # A turn that ended is not always a job done: the reply may be the reason
+    # there is no answer, or a question back ("Qual delas?"). "Pronto" would say
+    # the opposite of both.
+    failed = result.get("ok") is False or (result.get("meta") or {}).get("unanswered") is True
+    _desktop_emit("chat_activity", {
+        "phase": "error" if failed else "question" if result.get("clarification") else "done"})
 
 def _emit_stream_error(msg_id: str, code: str, detail: str = ""):
     """A model/provider failure, as distinct from the bridge being down."""
@@ -3961,7 +4016,7 @@ def _emit_voice_phase(phase: str, detail: str = ""):
     _notify_ui("on_voice_phase", phase, detail)
     _desktop_emit("voice_phase", {"phase": phase, "detail": detail})
 
-def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str):
+def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str, answered: bool = True):
     """Record and show a completed spoken turn.
 
     A voice turn does not go through _process_message, so without this the
@@ -3982,6 +4037,7 @@ def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str):
             # between them -- a spoken question and its answer must not end up
             # in two different conversations.
             owner = memory_stack.ensure_active()
+            _mark_thread_if_external(owner)
             memory_stack.record_user_message(user_text, conversation_id=owner,
                                              metadata={"source": "voice"})
             # A spoken answer came from a provider too, and reopening the thread
@@ -3990,10 +4046,11 @@ def _emit_voice_exchange(turn_id: str, user_text: str, assistant_text: str):
             memory_stack.record_assistant_message(
                 assistant_text, conversation_id=owner,
                 metadata={"source": "voice",
-                          **response_meta.for_message(getattr(brain, "last_metadata", {}))})
+                          **response_meta.for_message(getattr(brain, "last_metadata", {})),
+                          **({} if answered else {"unanswered": True})})
         except Exception:
             logger.exception("Falha a guardar o turno de voz")
-    _notify_ui("on_voice_exchange", turn_id, user_text, assistant_text)
+    _notify_ui("on_voice_exchange", turn_id, user_text, assistant_text, answered)
 
 def _emit_wake_detected(transcript: str = ""):
     """Best-effort UI notification. The chime is the guaranteed feedback."""
@@ -4103,7 +4160,7 @@ def start_voice_turn(source: str = "ui") -> dict:
                 "error": "voice_turn_in_progress",
                 "active_source": status.get("source"),
                 "phase": status.get("phase"),
-                "detail": tr("O Nano já está a ouvir.")}
+                "detail": tr("O NANO já está a ouvir.")}
     try:
         loop = _get_or_create_loop()
         future = asyncio.run_coroutine_threadsafe(voice_runtime.run_voice_turn(source), loop)
@@ -4128,9 +4185,15 @@ def _on_voice_turn_finished(source: str, future) -> None:
         result = {"ok": False, "error": "voice_turn_failed", "detail": str(exc)}
     if not isinstance(result, dict):
         result = {"ok": False, "error": "voice_turn_failed"}
+    # In conversation mode one turn holds several questions: the last reply is
+    # the one the person has just heard.
+    replies = [r for r in (result, *(result.get("follow_ups") or ()))
+               if isinstance(r, dict) and r.get("response")]
     _desktop_emit("voice_turn_ended", {
         "source": source,
         "ok": bool(result.get("ok")),
+        # False when what was said aloud is why there is no answer.
+        "answered": bool(result.get("ok")) and (not replies or replies[-1].get("answered") is not False),
         "cancelled": bool(result.get("cancelled")),
         "spoken": bool(result.get("spoken")),
         # A short machine-readable reason. Never a traceback and never a
@@ -4306,23 +4369,76 @@ def _on_reminder_due(reminder: dict) -> None:
     _notify_ui("on_reminder_due", payload)
 
 
-def _on_proactive_notice(notice: dict) -> None:
-    """NANO speaks first: a briefing or a heads-up, shown on this PC.
+def _deliver_notice(notice: dict, speak: bool = False) -> None:
+    """Show a notice the gate let through (core/notice_gate.py).
 
-    The same two channels as a due reminder: a native notification (from the
-    desktop shell, or from here in browser mode) and the open window.
+    The same channels as a due reminder: a native notification (from the
+    desktop shell, or from here in browser mode), the island, the open window
+    and the paired phone. A ``silent`` notice (quiet hours, a game in full
+    screen, a low-priority suggestion) skips the Windows notification sound
+    and toast; the island and the window still show it.
     """
+    offer = notice.get("offer") if isinstance(notice.get("offer"), dict) else None
     payload = {"kind": str(notice.get("kind") or "")[:16],
                "title": str(notice.get("title") or "")[:64],
-               "text": str(notice.get("text") or "")[:1500]}
+               "text": str(notice.get("text") or "")[:1500],
+               "id": str(notice.get("id") or "")[:40],
+               "priority": str(notice.get("priority") or "")[:10],
+               "silent": bool(notice.get("silent")),
+               "mutable": bool(notice.get("mutable")),
+               "offer": str(offer.get("label") or "")[:40] if offer else ""}
     if _DESKTOP_BRIDGE is not None:
         _desktop_emit("nano_notice", payload)
-    else:
+    elif not payload["silent"]:
         from core import windows_toast
 
         threading.Thread(target=windows_toast.show, args=(payload["title"], payload["text"]),
                          name="nano-proactive-toast", daemon=True).start()
     _notify_ui("on_proactive_notice", payload)
+    if speak:
+        _speak_notice(payload["id"], str(notice.get("speech") or "").strip()
+                      or f"{payload['title']}. {payload['text'].split(chr(10))[0]}")
+
+
+def _speak_notice(notice_id: str, text: str) -> None:
+    """Say a notice out loud, like JARVIS, but never over something else.
+
+    Same voice and the same privacy rule as "Ler em voz alta" (only while
+    spoken replies are on). Skipped while a voice turn runs or an answer is
+    being read, so a notice never talks over the person or over NANO.
+    """
+    try:
+        voice_cfg = CONFIG.get("voice", {})
+        if not voice.enabled or not voice_cfg.get("tts_enabled", True):
+            return
+        if not getattr(voice.tts_provider, "online", False):
+            return
+        if voice_runtime.turn_status().get("active") or _reading_id is not None:
+            return
+        read_aloud(notice_id or f"notice-{time.time_ns()}", text[:400])
+    except Exception:
+        logger.debug("Não consegui dizer o aviso", exc_info=True)
+
+
+def _on_proactive_notice(notice: dict) -> None:
+    """Everything NANO says by itself goes through the gate first."""
+    try:
+        notice_gate_instance.submit(notice)
+    except Exception:
+        logger.exception("O filtro de avisos falhou; aviso não mostrado")
+
+
+notice_gate_instance = notice_gate.NoticeGate(
+    deliver=_deliver_notice, state_path=DATA_DIR / "proactive_gate.json")
+weather_service = weather_mod.Weather(cache_path=DATA_DIR / "weather_cache.json")
+
+
+def _weather_today() -> dict | None:
+    """Today's weather for the briefing, only when the person typed a city."""
+    if user_settings.get("proactive_weather", True) is False:
+        return None
+    city = str(user_settings.get("weather_city", "") or "").strip()
+    return weather_service.today(city) if city else None
 
 
 def _remembered_facts() -> list[str]:
@@ -4338,11 +4454,105 @@ def _remembered_facts() -> list[str]:
 
 proactive_scheduler = proactive.ProactiveScheduler(
     overview=lambda: agenda.overview(days=2), emit=_on_proactive_notice,
-    state_path=DATA_DIR / "proactive_state.json", facts=_remembered_facts)
+    state_path=DATA_DIR / "proactive_state.json", facts=_remembered_facts,
+    weather=_weather_today, present=notice_gate_instance.present)
 # Screen watches ("avisa-me quando o download acabar") speak the same way.
 screen_watch.WATCHER.configure(emit=_on_proactive_notice)
 # And so do the warnings about the PC itself (core/pc_alerts.py).
 pc_alert_watcher = pc_alerts.PcAlerts(emit=_on_proactive_notice)
+# Routines at their time, habits, bedtime and breaks (core/suggestions.py).
+routine_store = suggestions.RoutineStore(DATA_DIR / "routines.json")
+suggestion_engine = suggestions.SuggestionEngine(
+    emit=_on_proactive_notice, state_path=DATA_DIR / "suggestions_state.json",
+    routines=routine_store, protocols=lambda: protocols.STORE.list(),
+    run_protocol=lambda protocol_id: run_protocol(protocol_id),
+    overview=lambda: agenda.overview(days=1), idle=presence.idle_seconds)
+# The Brain answers "não me incomodes durante uma hora" and a plain "sim" to
+# NANO's last offer without asking a model.
+brain.notice_gate = notice_gate_instance
+
+
+@eel.expose
+def proactive_action(notice_id: str, action: str) -> dict:
+    """A button on a notice: "accept" (do what it offered), "dismiss", or
+    "snooze" (one hour of silence). "Não me avises disto" is mute_notice_kind.
+
+    Accepting never acts from here: it returns the sentence to send as the
+    person's own message ("Fecha o Chrome", "modo estudo"), so it goes through
+    the chat, the protocol matcher and every approval like anything typed.
+    """
+    notice_id = str(notice_id or "")[:40]
+    action = str(action or "")
+    if action == "accept":
+        offer = notice_gate_instance.offer(notice_id)
+        notice_gate_instance.close_offer(notice_id)
+        if not offer:
+            return {"ok": False, "error": "expired",
+                    "detail": tr("Esta sugestão já não está ativa.")}
+        return {"ok": True, "send": str(offer.get("send") or "")[:200]}
+    if action == "dismiss":
+        notice_gate_instance.close_offer(notice_id)
+        return {"ok": True}
+    if action == "snooze":
+        return {"ok": True, "snooze": notice_gate_instance.snooze(60)}
+    return {"ok": False, "error": "unknown_action"}
+
+
+@eel.expose
+def mute_notice_kind(kind: str) -> dict:
+    """"Não me avises disto" on a notice: turn that kind off."""
+    kind = str(kind or "")[:16]
+    if kind not in notice_gate.MUTABLE_KINDS:
+        return {"ok": False, "error": "unknown_kind"}
+    notice_gate_instance.mute(kind)
+    return {"ok": True, "muted": notice_gate_instance.muted()}
+
+
+@eel.expose
+def unmute_notice_kind(kind: str) -> dict:
+    notice_gate_instance.unmute(str(kind or "")[:16])
+    return {"ok": True, "muted": notice_gate_instance.muted()}
+
+
+@eel.expose
+def set_proactive_snooze(minutes: object) -> dict:
+    """Silence: minutes (15-240), -1 until the morning, 0 to end it."""
+    if minutes == 0:
+        return {"ok": True, "snooze": notice_gate_instance.resume()}
+    if minutes == -1:
+        return {"ok": True, "snooze": notice_gate_instance.snooze(until_morning=True)}
+    if type(minutes) is not int or minutes not in notice_gate.SNOOZE_CHOICES:
+        return {"ok": False, "error": "invalid_minutes"}
+    return {"ok": True, "snooze": notice_gate_instance.snooze(minutes)}
+
+
+@eel.expose
+def get_proactive_status() -> dict:
+    """Definições: silence, muted kinds, held notices and the last decisions."""
+    return {"ok": True, **notice_gate_instance.status()}
+
+
+@eel.expose
+def list_routines() -> dict:
+    return {"ok": True, "routines": routine_store.list(),
+            "protocols": [{"id": p["id"], "name": p["name"]} for p in protocols.STORE.list()]}
+
+
+@eel.expose
+def save_routine(data: dict) -> dict:
+    try:
+        routine = routine_store.save(data, known_protocols={p["id"] for p in protocols.STORE.list()})
+    except suggestions.RoutineError as exc:
+        return {"ok": False, "error": "invalid", "detail": str(exc)}
+    except Exception:
+        logger.exception("Não consegui guardar a rotina")
+        return {"ok": False, "error": "save_failed", "detail": tr("Não consegui guardar a rotina.")}
+    return {"ok": True, "routine": routine, "routines": routine_store.list()}
+
+
+@eel.expose
+def delete_routine(routine_id: str) -> dict:
+    return {"ok": routine_store.delete(str(routine_id or "")[:40]), "routines": routine_store.list()}
 
 
 @eel.expose
@@ -4538,12 +4748,10 @@ def get_audio_devices():
         # Goes through AudioInputProvider so it shares the PortAudio lock and
         # the device cache. Opening PyAudio independently here raced the
         # wake-phrase capture thread and crashed the process.
-        devices = voice.input_provider.list_devices()
-        inputs = [
-            {"id": d["index"], "name": d["name"]}
-            for d in devices
-            if int(d.get("maxInputChannels") or 0) > 0
-        ]
+        # One entry per microphone (the default Windows audio system), not the
+        # same headset four times: see AudioInputProvider.input_devices.
+        inputs = [{"id": d["index"], "name": d["name"]}
+                  for d in voice.input_provider.input_devices()]
         outputs = audio_feedback.output_device_report().get("devices", [])
         return {
             "inputs": inputs,
@@ -4568,12 +4776,35 @@ def _should_speak(source: str) -> bool:
     return bool(voice_cfg.get("typed_chat_tts", False))
 
 
+def _mark_thread_if_external(owner: str | None) -> None:
+    """Write the last turn's external-content mark to the thread it is stored in."""
+    was_external = getattr(brain, "turn_was_external", None)
+    if not (memory_stack.ready and owner and callable(was_external) and was_external()):
+        return
+    try:
+        memory_stack.conversations.mark_external(owner)
+    except Exception:
+        # The answer is already on screen and must still be stored.
+        logger.exception("Não foi possível marcar a conversa com conteúdo externo")
+
+
+def _turn_actions() -> dict:
+    """How this turn's actions ended, for its cards; nothing when none ran.
+
+    Fixed words beside names the status line already announced
+    (core/response_meta.py). Live only: the stored row does not carry it.
+    """
+    actions = response_meta.actions_for_window(getattr(brain, "turn_actions", None))
+    return {"actions": actions} if actions else {}
+
+
 async def _process_message(user_text: str, msg_id: str | None = None,
                            blocking_tts: bool = False, source: str = "text",
                            conversation_id: str | None = None,
                            attachments: list[dict] | None = None) -> dict:
     if not msg_id:
         msg_id = uuid.uuid4().hex
+    asked_brain = False
     try:
         # ONE funnel for persistence. The stack writes into the thread that OWNS
         # this turn, keeps the retrieval index in step, and defers summarisation
@@ -4613,6 +4844,7 @@ async def _process_message(user_text: str, msg_id: str | None = None,
         _emit_stream_start(msg_id, user_text)
         full_response, status_updates = "", []
         rate_limit: dict | None = None
+        asked_brain = True
         async for token in brain.chat(chat_attachments.compose(user_text, attachments),
                                       stream=True):
             # Control tokens never reach the answer. The rate-limit payload used
@@ -4627,12 +4859,17 @@ async def _process_message(user_text: str, msg_id: str | None = None,
             else:
                 full_response += token
                 _emit_stream_chunk(msg_id, token)
+        # The thread this turn is stored in, even if another one was opened
+        # between Enter and the first token (core/external_caution.py).
+        _mark_thread_if_external(owner)
         rate_limit = (getattr(brain, "last_metadata", {}) or {}).get("rate_limited") or None
         if rate_limit:
             # A 429 is a state the UI shows in its own affordance, not a wall
             # of red text inside the answer.
             _emit_rate_limited(msg_id, rate_limit)
-        full_response = full_response.strip() or tr("Desculpa, não consegui gerar uma resposta.")
+        full_response = full_response.strip()
+        came_empty = not full_response
+        full_response = full_response or tr("Desculpa, não consegui gerar uma resposta.")
         # ONE shaping, used for BOTH the live payload and the stored row.
         #
         # The Brain's scratchpad is not shippable: it carries the provider's own
@@ -4641,6 +4878,8 @@ async def _process_message(user_text: str, msg_id: str | None = None,
         # forever, and using the same call for the wire and the database is what
         # makes the panel identical before and after the thread is reopened.
         safe_meta = response_meta.for_message(getattr(brain, "last_metadata", {}))
+        if came_empty:
+            safe_meta["unanswered"] = True
         if memory_stack.ready:
             # The SAME owner the question was written to. If that thread was
             # deleted while the answer was streaming the store drops this row
@@ -4656,6 +4895,7 @@ async def _process_message(user_text: str, msg_id: str | None = None,
             # Safe diagnostics only: provider, model, tier, token counts and
             # latency. Never the prompt, never a tool argument, never the key.
             "meta": safe_meta,
+            **_turn_actions(),
         }
         if rate_limit:
             result["rate_limit"] = rate_limit
@@ -4678,7 +4918,9 @@ async def _process_message(user_text: str, msg_id: str | None = None,
     except Exception:
         logger.exception("Erro no _process_message")
         error_result = {"msg_id": msg_id, "text": tr("Ocorreu um erro ao processar o teu pedido."),
-                        "ok": False, "error": "processing_error"}
+                        "ok": False, "error": "processing_error",
+                        # What ran before it broke did run, and is still said.
+                        **(_turn_actions() if asked_brain else {})}
         _emit_stream_error(msg_id, "processing_error", error_result["text"])
         _emit_stream_end(msg_id, error_result)
         return error_result
@@ -4783,11 +5025,13 @@ def shutdown() -> None:
         control.cancel()
     proactive_scheduler.stop()
     pc_alert_watcher.stop()
+    suggestion_engine.stop()
+    notice_gate_instance.stop()
     now_playing_watcher.stop()
     screen_watch.WATCHER.shutdown()
-    if _MOBILE_SERVER is not None:
+    if main_phone._MOBILE_SERVER is not None:
         try:
-            _MOBILE_SERVER.stop()
+            main_phone._MOBILE_SERVER.stop()
         except Exception:
             logger.debug("Falha ao parar o acesso do telemóvel", exc_info=True)
     try:
@@ -4869,7 +5113,7 @@ def main():
     # Refuse to become a second Nano: duplicate backends meant duplicate voice
     # engines fighting over the microphone and duplicate browser tabs.
     if not acquire_single_instance():
-        _report("Instance", "ALREADY RUNNING", "close the other Nano window first")
+        _report("Instance", "ALREADY RUNNING", "close the other NANO window first")
         logger.error("O Nano já está a correr. Fecha a instância existente antes de abrir outra.")
         print("NANO_ALREADY_RUNNING=1", flush=True)
         return
@@ -4909,6 +5153,8 @@ def main():
     started_services = start_plugin_services()
     proactive_scheduler.start()
     pc_alert_watcher.start()
+    suggestion_engine.start()
+    notice_gate_instance.start()
     _report("Plugins", "OK", f"{len(list_plugins())} loaded")
     if started_services:
         logger.info("Serviços de plugin activos: %s", ", ".join(started_services))
@@ -5008,7 +5254,7 @@ def main():
         logger.info("Electron mode: the window belongs to Electron; Nano does not open a browser.")
 
     print(flush=True)
-    print("  Nano is running. Close this window to stop it.", flush=True)
+    print("  NANO is running. Close this window to stop it.", flush=True)
     print(flush=True)
 
     # Tell the desktop shell the HTTP port for real, on the authenticated
@@ -5016,7 +5262,8 @@ def main():
     # server itself before showing a window: this is an announcement, not a
     # readiness claim.
     _desktop_emit("backend_started", {"port": port, "mode": str(args.mode).lower(),
-                                      "lang": i18n.current()})
+                                      "lang": i18n.current(),
+                                      "reduceMotion": user_settings.get("reduce_motion", False) is True})
     _emit_wake_state()
 
     # The control plane carries the whole approval surface -- confirm_action,

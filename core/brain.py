@@ -32,26 +32,31 @@ result instead of touching Windows again.
 
 from __future__ import annotations
 import asyncio
+import contextvars
 import hmac
 import json
 import logging
+import re
 import time
 from typing import AsyncIterator, Any, NamedTuple
 import httpx
 from groq import AsyncGroq, DefaultAsyncHttpxClient
 from core import clarification
+from core.brain_tasks import TaskChains
+from core.external_caution import ExternalCaution
 from core import reminder_intent
+from core import response_meta
 from core.i18n import tr
 from core import i18n
 from core import attachments
 from core.config import load_config
 from core.local_runtime import choose_model
 from core.plugin_loader import get_all_tools
-from core.guardrails import UNATTENDED_AFTER_TRUSTED_ONLY, GuardrailsEngine
+from core.guardrails import ASK_AFTER_OUTSIDE_CONTENT, UNATTENDED_AFTER_TRUSTED_ONLY, GuardrailsEngine
 from core.memory import MemoryEngine
 from core.model_router import ModelRouter, PrivacyLevel, TaskType
 from core import (capabilities, google_provider, http_tls, mistral_provider, model_selection,
-                  provider_failures, provider_status, providers, schema_validation)
+                  provider_failures, provider_status, providers, schema_validation, text_normalize)
 from core.trust import TRUST_BOUNDARY_SYSTEM_RULES, TrustLevel, wrap_untrusted
 
 logger = logging.getLogger("nano.brain")
@@ -130,6 +135,13 @@ def _is_connection_failure(exc: BaseException) -> bool:
 # TTL and for why the chat path must use the async accessor.
 
 
+#: The approval the CURRENT tool call is waiting for. A context variable because
+#: the calls of one round run side by side, each in its own task with its own
+#: card; the value is a dict so that what happens inside the call is seen by it.
+_CALL_APPROVAL: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "nano_call_approval", default=None)
+
+
 class RateLimited(RuntimeError):
     """Groq returned 429. Carries the real headers so the UI can explain it."""
 
@@ -142,7 +154,7 @@ class RateLimited(RuntimeError):
 # and language always apply; the tool and trust-boundary rules are only worth
 # their ~250 tokens when tools are actually in play. On a plain "Olá" that is
 # most of the prompt, and prompt tokens are the scarce resource here (8000 TPM).
-NANO_PERSONA = """És o Nano Assistant (ou simplesmente Nano), um assistente virtual executivo, rápido e inteligente.
+NANO_PERSONA = """És o NANO Assistant (ou simplesmente NANO), um assistente virtual executivo, rápido e inteligente.
 O utilizador deve ser tratado com simpatia, empatia, precisão e foco.
 Responde com clareza e estilo direto. Sê conciso: responde
 ao que foi perguntado, sem repetir perguntas anteriores nem adicionar secções que
@@ -377,7 +389,7 @@ def _simulated_groq_failure() -> None:
     raise SimulatedGroqFailure(status, headers)
 
 
-class Brain:
+class Brain(TaskChains, ExternalCaution):
     def __init__(self, api_key: str, guardrails: GuardrailsEngine, memory: MemoryEngine, config: dict | None = None, permission_manager: Any | None = None, tool_executor: Any | None = None, memory_stack: Any | None = None):
         cfg = config if config is not None else load_config()
         mem_cfg, local_cfg = cfg.get("memory") or {}, cfg.get("local") or {}
@@ -412,12 +424,17 @@ class Brain:
         # (name, arguments). Provider failover happens inside a turn, so this
         # is what stops a consequential action running twice. See _run_tool.
         self._turn_tool_results: dict[str, dict] = {}
-        self._turn_plan_tools: set[str] = set()
+        self._turn_plan_tools: list[dict] = []
         #: Calls that have STARTED but not finished, keyed the same way.
         #: See _run_tool: without it, two identical calls in one round
         #: both passed the ledger lookup before either wrote to it.
         self._turn_tool_inflight: dict[str, asyncio.Future] = {}
         self.turn_clarification: dict | None = None
+        #: How each action of the CURRENT turn ended, in order, for the window:
+        #: ``{"name", "ending"}``, one of response_meta.ACTION_ENDINGS.
+        self.turn_actions: list[dict] = []
+        #: The same words per call, plan steps included: (tool, result, word).
+        self._turn_endings: list[tuple[str, dict, str]] = []
         self.conversation: list[dict] = []
         self.groq_model = str(cfg.get("groq_model") or providers.DEFAULT_FAST_MODEL)
         # Two cloud tiers; the strong one is only reached by an explicit
@@ -481,6 +498,9 @@ class Brain:
                 "requires_reasoning": False,
                 "local_only": True,
             }).get("model") or self.local_profile.model
+        # A second, smaller local model for short answers, chosen by the person
+        # in Definições → IA (off when empty). See _local_model_for.
+        self.ollama_fast_model = str(local_cfg.get("fast_model") or "").strip()
         self.ollama_url = _ollama_chat_url(str(local_cfg.get("url") or cfg.get("ollama_url") or OLLAMA_BASE_URL))
         self.local_context = max(1024, int(local_cfg.get("max_context", 4096)))
         self.history_messages = max(2, int(mem_cfg.get("history_messages", 20)))
@@ -628,6 +648,7 @@ class Brain:
         backlog.
         """
         self.conversation = []
+        thread_id, rows = conversation_id, []
         try:
             if self.memory_stack is not None and getattr(self.memory_stack, "ready", False):
                 thread_id = conversation_id or self.memory_stack.ensure_active()
@@ -649,12 +670,15 @@ class Brain:
                 while self.conversation and self.conversation[0]["role"] != "user":
                     self.conversation.pop(0)
             else:
-                self.conversation = list(self.memory.get_context_window(
+                rows = list(self.memory.get_context_window(
                     self.history_messages, self.max_history_chars))
+                self.conversation = list(rows)
         except Exception as exc:
             logger.error("Falha ao carregar histórico: %s", exc)
             self.conversation = []
             return 0
+        finally:
+            self._load_caution(thread_id, rows)
         self._trim_conversation()
         return len(self.conversation)
 
@@ -760,14 +784,30 @@ class Brain:
             self.last_context_meta = {"error": "compose_failed"}
             return ""
         self.last_context_meta = context.as_metadata()
+        if self._recalled_external(context):
+            self._mark_external()
         rendered = context.render()
         return f"\n\n{rendered}" if rendered else ""
 
-    async def _rag_block(self, user_message: str) -> str:
+    async def _rag_block(self, user_message: str, *, action: bool = False) -> str:
+        """Excerpts of the person's documents that are about this message.
+
+        The search matches ANY word, so "abre o youtube para mim" found every
+        document with "para" in it. Common words are left out, and a request to
+        DO something needs two of its words in the excerpt: an unrelated one
+        would also mark the conversation as holding external content.
+        """
         if not self.rag_enabled or len(user_message.strip()) < 8:
             return ""
+        wanted = {text_normalize.normalize(word): word for word in re.findall(r"\w+", user_message)}
+        wanted = {plain: word for plain, word in wanted.items()
+                  if len(plain) > 1 and plain not in text_normalize.STOP_WORDS}
+        if not wanted:
+            return ""
+        needed = min(len(wanted), 2 if action else 1)
         try:
-            results = await asyncio.to_thread(self.memory.search_documents, user_message, self.rag_results)
+            results = await asyncio.to_thread(
+                self.memory.search_documents, " ".join(wanted.values()), self.rag_results)
         except Exception as exc:
             logger.debug("RAG indisponível: %s", exc)
             return ""
@@ -779,9 +819,18 @@ class Brain:
                 break
             text = text[:remaining]
             source = (res.get("metadata") or {}).get("filename", "documento")
+            found = re.findall(r"[^\W_]+", text_normalize.normalize(f"{source} {res.get('text')}"))
+            if len(wanted.keys() & set(found)) < needed:
+                continue
             chunks.append(f"[{source}] {text}")
             used += len(text)
-        return "\n\nExcertos relevantes dos documentos:\n" + "\n".join(chunks) if chunks else ""
+        if not chunks:
+            return ""
+        # Documents the person indexed were written by somebody else: fenced
+        # like a page, and the conversation is marked like after reading one.
+        self._mark_external()
+        return "\n\nExcertos relevantes dos documentos:\n" + wrap_untrusted(
+            "\n".join(chunks), source="documents")
 
     def _history_has_external_content(self) -> bool:
         """True if any tool output already sits in this conversation.
@@ -796,10 +845,10 @@ class Brain:
                                    task: str | None = None) -> str:
         """Assemble only the instructions this turn actually needs.
 
-        Security note: the tool and trust-boundary rules are dropped ONLY when
-        no tool is offered and no tool output exists in the history — that is,
-        when there is no channel for external content to reach the model. They
-        are never dropped to save tokens on a turn that can touch a tool.
+        Security note: the trust-boundary rules are dropped ONLY when no tool is
+        offered and the conversation holds nothing from outside: no tool
+        output, attached file or document excerpt. They are never dropped to
+        save tokens on a turn that can touch a tool.
 
         The capability-awareness block is the counterweight to NANO_TOOL_RULES.
         Those rules describe the approval pathway, which on its own taught the
@@ -809,9 +858,15 @@ class Brain:
         exist, and only on turns that ask for it, so an ordinary "abre o
         Spotify" pays nothing for it.
         """
-        parts = base_system_sections(
-            user_message,
-            with_tools=with_tools or self._history_has_external_content())
+        # A document lookup is a different question and stays off small talk.
+        # Read first: finding something decides which rules this turn needs.
+        documents = "" if task == model_selection.TaskClass.SMALL_TALK.value \
+            else await self._rag_block(user_message, action=task == model_selection.TaskClass.ACTION.value)
+        recalled = await self._memory_context_block(user_message)
+        with_tools = with_tools or self._history_has_external_content()
+        parts = base_system_sections(user_message, with_tools=with_tools)
+        if not with_tools and self._saw_external():
+            parts.append(TRUST_BOUNDARY_SYSTEM_RULES)
         if getattr(self, "_turn_spoken", False):
             parts.append(VOICE_STYLE_RULES)
         # The person's chosen personality (core/personality.py): tone, how to
@@ -824,10 +879,8 @@ class Brain:
         # Included on every turn, small talk included, because "e o meu PC?"
         # classifies as small talk and is exactly the case that needs it. The
         # composer's own budget is what keeps that affordable.
-        parts.append(await self._memory_context_block(user_message))
-        # A document lookup is a different question and stays off small talk.
-        if task != model_selection.TaskClass.SMALL_TALK.value:
-            parts.append(await self._rag_block(user_message))
+        parts.append(recalled)
+        parts.append(documents)
         return "".join(part for part in parts if part)
 
     def _personality_block(self) -> str:
@@ -866,6 +919,7 @@ class Brain:
     def reset_conversation(self):
         self.conversation.clear()
         self.last_context_meta = {}
+        self._load_caution(None, [])
 
     def switch_conversation(self, conversation_id: str | None) -> int:
         """Point the Brain at a different thread and rebuild its window from it.
@@ -1437,6 +1491,11 @@ class Brain:
                 if note:
                     yield note
                     text += note
+                # What a plan or routine did NOT do, said by NANO itself.
+                plan_note = self._plan_report_note()
+                if plan_note:
+                    yield plan_note
+                    text += plan_note
                 # A research report ends with the sources NANO really read.
                 sources = self._research_sources_note()
                 if sources:
@@ -1459,8 +1518,13 @@ class Brain:
 
             shaped = [{"function": {"name": c["name"], "arguments": c["args"] or "{}"}}
                       for c in calls]
-            results = await asyncio.gather(*(self._run_tool(c) for c in shaped),
-                                           return_exceptions=True)
+            # A plan or routine NANO runs itself shows each step as it goes.
+            ran: dict = {}
+            before = len(self._turn_endings)
+            async for status in self._run_calls(shaped, ran):
+                yield status
+            results = ran["results"]
+            self._note_endings([c["name"] for c in calls], results, before)
             for index, (call, result) in enumerate(zip(calls, results)):
                 if isinstance(result, Exception):
                     logger.error("Tool %s falhou", call["name"], exc_info=result)
@@ -1471,6 +1535,7 @@ class Brain:
                     "content": self._tool_result_for_model(call["name"], result),
                 })
 
+        self.last_metadata["unanswered"] = True
         yield tr("Atingi o limite de operações encadeadas. Podes reformular o pedido?")
         outcome["done"] = True
 
@@ -1506,6 +1571,15 @@ class Brain:
                     yield token
             finally:
                 self._turn_spoken = False
+                self._end_caution_turn()
+                # Whatever this turn answered, a later bare "sim" is about
+                # it, not about an offer NANO made before (notice_gate).
+                gate = getattr(self, "notice_gate", None)
+                if gate is not None and hasattr(gate, "conversation_moved"):
+                    try:
+                        gate.conversation_moved()
+                    except Exception:
+                        logger.debug("Could not close the bare-yes window", exc_info=True)
 
     async def _chat_turn(self, user_message: str, stream: bool = True) -> AsyncIterator[str]:
         """One turn, with the turn lock already held. See ``chat``."""
@@ -1516,10 +1590,18 @@ class Brain:
         # second provider re-running a Windows action the first already did.
         self._turn_tool_results = {}
         self._turn_tool_inflight = {}
-        # Tools the person approved as steps of this turn's plan.
-        self._turn_plan_tools = set()
+        # Steps the person approved as part of this turn's plan (each covers
+        # one call; see TaskChains._plan_approves).
+        self._turn_plan_tools = []
+        # Plans, routines and "guarda isto como rotina" (core/brain_tasks.py).
+        self._begin_task_turn()
+        # What this conversation read from outside, and the addresses the
+        # person gave (core/external_caution.py).
+        self._begin_caution_turn(user_message)
         # The question an AMBIGUOUS PC target leaves for the user, if any.
         self.turn_clarification = None
+        self.turn_actions = []
+        self._turn_endings = []
         self.conversation.append({"role": "user", "content": user_message})
         self._trim_conversation()
 
@@ -1529,6 +1611,33 @@ class Brain:
         # See core/reminder_intent.py.
         # A PROTOCOL PHRASE ("modo estudo", "boa noite") runs the person's own
         # routine directly, without a model. See core/protocols.py.
+        # "NÃO ME INCOMODES DURANTE UMA HORA" and a plain "SIM" to what NANO
+        # just offered by itself (core/notice_gate.py) never need a model.
+        proactive = self._proactive_reply(user_message)
+        if proactive is not None and proactive.get("answer"):
+            self.last_provider_used = None
+            self.last_metadata = {
+                "task": "proactive", "tier": None, "mode": getattr(self, "provider_mode", "AUTO"),
+                "provider": None, "model": None, "fallback_used": False,
+                "tools_offered": 0, "direct_action": "proactive", "provider_attempts": [],
+            }
+            self.conversation.append({"role": "assistant", "content": proactive["answer"]})
+            yield proactive["answer"]
+            return
+        if proactive is not None and proactive.get("send"):
+            # The person said "sim" to "queres que feche o Chrome?": the turn
+            # is that request, and goes on exactly as if they had typed it.
+            user_message = proactive["send"]
+            self.conversation[-1] = {"role": "user", "content": user_message}
+
+        # "TENTA OUTRA VEZ" right after a plan or routine with steps that did
+        # not work runs only those steps again (core/brain_tasks.py).
+        retry = self._retry_candidate(user_message)
+        if retry is not None:
+            async for token in self._direct_retry(retry):
+                yield token
+            return
+
         protocol = self._protocol_for(user_message)
         if protocol is not None:
             async for token in self._direct_protocol(protocol):
@@ -1744,6 +1853,46 @@ class Brain:
                 blocks.append(block)
         return "\n\n" + "\n\n".join(blocks) if blocks else None
 
+    def _proactive_reply(self, user_message: str) -> dict | None:
+        """A silence command or an answer to NANO's last offer, or None.
+
+        ``{"answer": text}`` when the turn is fully handled here, or
+        ``{"send": text}`` when "sim" accepted an offer and the turn becomes
+        the offered request (still subject to every approval).
+        """
+        gate = getattr(self, "notice_gate", None)
+        if gate is None:
+            return None
+        try:
+            from core import notice_gate
+
+            command = notice_gate.parse_silence(user_message)
+            if command is not None:
+                if command.get("resume"):
+                    gate.resume()
+                    return {"answer": tr("Combinado, volto a avisar-te quando for preciso.")}
+                if command.get("until") == "morning":
+                    status = gate.snooze(until_morning=True)
+                else:
+                    status = gate.snooze(command.get("minutes") or 60)
+                return {"answer": tr("Combinado: fico calado até às {time}. Só aviso se for urgente, "
+                                     "como a bateria a acabar.", time=status.get("until") or "")}
+            answer = notice_gate.answer_kind(user_message)
+            if answer is None:
+                return None
+            latest = gate.latest_offer()
+            if latest is None:
+                return None
+            notice_id, offer = latest
+            gate.close_offer(notice_id)
+            if answer == "no":
+                return {"answer": tr("Está bem, fica para outra altura.")}
+            send = str(offer.get("send") or "").strip()
+            return {"send": send} if send else None
+        except Exception:
+            logger.debug("Proactive reply failed", exc_info=True)
+            return None
+
     def _protocol_for(self, user_message: str) -> dict | None:
         try:
             from core import protocols
@@ -1768,17 +1917,39 @@ class Brain:
             "provider": None, "model": None, "fallback_used": False,
             "tools_offered": 0, "direct_action": "protocol", "provider_attempts": [],
         }
-        yield f"_thinking_:⚙️ {protocol.get('name', '')}..."
+        self._turn_direct = True      # the person's own phrase, no model involved
+        name, before = str(protocol.get("name") or ""), len(self._turn_endings)
+        yield f"_thinking_:⚙️ {name}..."
         if self.tool_executor is None:
             answer = tr("Execução indisponível: falta a autoridade central.")
         else:
+            # Each step goes through the same gate as a model's call, and is
+            # checked and retried by core/task_runner.py; the person sees
+            # each one as it runs.
+            async def start(status):
+                return await protocols.run(protocol, self.tool_executor,
+                                           call=self._call_tool, status=status)
+
+            holder: dict = {}
             try:
-                result = await protocols.run(protocol, self.tool_executor)
+                async for line in self._stream_task(start, holder):
+                    yield line
+                result = holder["result"]
             except Exception:
                 logger.exception("Protocol %s failed", protocol.get("id"))
                 result = {"ok": False, "message": tr("O protocolo “{name}” falhou.",
                                                     name=protocol.get("name", "")), "steps": []}
+                self._note_ending(name, "failed")
+            else:
+                self._note_ending(name, response_meta.steps_ending(
+                    result.get("steps"), [word for *_call, word in self._turn_endings[before:]]))
+            if result.get("plan_steps") and result.get("steps"):
+                self._remember_run(str(protocol.get("name") or ""), result["plan_steps"],
+                                   {**result, "ok": all(o.get("ok") for o in result["steps"])},
+                                   "routine")
             answer = protocols.spoken_summary(result)
+            if any(not o.get("ok") for o in result.get("steps") or []):
+                answer += "\n" + tr("Diz “tenta outra vez” para eu repetir só isso.")
             listener = getattr(self, "on_protocol_done", None)
             if callable(listener):
                 try:
@@ -1807,12 +1978,15 @@ class Brain:
                 "function": {"name": "set_reminder",
                              "arguments": json.dumps(args, ensure_ascii=False)}}
         self.conversation.append({"role": "assistant", "content": None, "tool_calls": [call]})
+        self._turn_direct = True      # the person's own words, no model involved
         yield "_thinking_:⚙️ set_reminder..."
+        before = len(self._turn_endings)
         try:
             result = await self._run_tool({"function": call["function"]})
         except Exception:
             logger.exception("Direct reminder failed")
             result = {"ok": False, "error": "tool_failed"}
+        self._note_endings(["set_reminder"], [result], before)
         output = result.get("output") if isinstance(result.get("output"), dict) else None
         effective = dict(output) if output else {}
         effective["success"] = bool(result.get("success")) and bool(
@@ -1957,7 +2131,7 @@ class Brain:
             if not did_work:
                 self._rollback_turn()
             yield (f"**{failure.user_message()}** "
-                   "Estás em modo Cloud, por isso o Nano não recorre ao modelo local. "
+                   "Estás em modo Cloud, por isso o NANO não recorre ao modelo local. "
                    "Muda para Automático em Definições se quiseres o fallback local.")
             return
 
@@ -2159,6 +2333,91 @@ class Brain:
         return replay
 
     async def _run_tool(self, tool_call) -> dict:
+        """One call through the whole gate, and the word for how it ended.
+
+        The word is only for the window (core/response_meta.py). The result the
+        model reads, and everything that decides whether the call runs, is
+        ``_gated_call``'s and is handed back untouched.
+        """
+        approval: dict = {}
+        outer = _CALL_APPROVAL.get()           # a routine's step runs inside its call
+        _CALL_APPROVAL.set(approval)
+        listen = getattr(self.guardrails, "add_confirm_listener", None)
+        if callable(listen):
+            listen(self._note_approval)        # the same listener is only added once
+        try:
+            result = await self._gated_call(tool_call)
+        finally:
+            _CALL_APPROVAL.set(outer)
+        try:
+            name = self._call_name(tool_call)
+            word = response_meta.action_ending(
+                result, answer=self._approval_answer(approval), stopped=self._should_stop())
+            if word != "ok" and (result.get("metadata") or {}).get("replayed"):
+                # The twin of a call that was already waiting for its answer: it
+                # asked nothing of its own, so it ended the way that one did.
+                word = next((said for tool, _result, said in reversed(self._turn_endings)
+                             if tool == name), word)
+            self._turn_endings.append((name, result, word))
+        except Exception:
+            # The action is over either way. A word for a card must never turn
+            # what it did into an error for the model.
+            logger.exception("Could not note how a tool call ended")
+        return result
+
+    def _note_approval(self, phase: str, request_id: str, _message: Any = None, _meta: Any = None) -> bool:
+        """Keep the answer the current call is waiting for (a guardrails listener).
+
+        It only looks: a refusal and a card nobody answered both come back from
+        the guardrails as a plain False, and the window must not tell the
+        person they said no when they said nothing. Returns False because the
+        request was not shown anywhere it can be decided.
+        """
+        approval = _CALL_APPROVAL.get()
+        if phase == "request" and approval is not None:
+            pending = getattr(self.guardrails, "_pending", {}).get(request_id)
+            approval["answer"] = pending[1] if pending else None
+        return False
+
+    @staticmethod
+    def _approval_answer(approval: dict) -> str | None:
+        """"no", "none" (asked, and no no was given) or None (nothing asked)."""
+        if "answer" not in approval:
+            return None
+        future = approval["answer"]
+        said_no = (future is not None and future.done() and not future.cancelled()
+                   and future.exception() is None and future.result() is False)
+        return "no" if said_no else "none"
+
+    def _note_endings(self, names: list[str], results: list, before: int) -> None:
+        """The endings of one announced round, for the window's cards.
+
+        ``before`` is how many calls the turn had made when the round started:
+        a plan or routine answers with a result of its own, and its word comes
+        from its steps and from the calls they made.
+        """
+        made = self._turn_endings[before:]
+        for name, result in zip(names, results):
+            word = next((said for _tool, own, said in made if own is result), None)
+            if word is None:
+                word = response_meta.action_ending(result)
+                output = result.get("output") if isinstance(result, dict) else None
+                if word != "ok" and isinstance(output, dict) and output.get("executed_by_nano"):
+                    # "skipped" is a step already done, or one whose launch
+                    # failed -- and that launch is in the list by itself.
+                    steps = [{**step, "ok": step.get("status") in ("ok", "skipped")}
+                             for step in output.get("steps") or []]
+                    word = response_meta.steps_ending(steps, [said for *_call, said in made])
+            self._note_ending(name, word)
+
+    def _note_ending(self, name: str, word: str) -> None:
+        """One card's ending, under the name(s) the status line announced: the
+        window splits that line at commas, and a routine may be called
+        "Boa noite, NANO"."""
+        self.turn_actions.extend({"name": part.strip(), "ending": word}
+                                 for part in str(name).split(",") if part.strip())
+
+    async def _gated_call(self, tool_call) -> dict:
         if isinstance(tool_call, dict):
             fn = tool_call.get("function") or {}
             name = str(fn.get("name", ""))
@@ -2201,24 +2460,42 @@ class Brain:
         # A multi-step plan (plugins/task_plan.py) is checked BEFORE it is shown:
         # an invalid plan, or one naming a tool NANO does not have, goes back
         # to the model as an error to fix, never to the person as a question.
+        plan_asked = False
         if name == "task_plan":
             refusal = self._plan_refusal(args)
             if refusal is not None:
                 return refusal
+        # "Guarda isto como rotina": the steps come from what NANO just did.
+        prepared = self._prepare_task_call(name, args)
+        if prepared is not None:
+            return prepared
 
         # Guardrails stay as the human-readable layer in front of the policy
         # pipeline; the executor below re-checks everything independently.
         # A step the person already approved as part of this turn's plan is
         # not asked again HERE; the executor's own approvals still apply.
-        if (self.guardrails.requires_confirmation(name, args) and name not in self._turn_plan_tools
+        # A plan itself asks only when it matters (core/brain_tasks.py): a
+        # plan of safe steps just runs, and its risky steps ask on their own.
+        if name == "task_plan":
+            if self._plan_needs_question(args):
+                if not await self.guardrails.ask_confirmation(name, args):
+                    return {"ok": False, "cancelled": True,
+                            "message": tr("Operação cancelada pelo utilizador.")}
+                plan_asked = True
+        plan_approved = name != "task_plan" and self.guardrails.requires_confirmation(name, args) \
+            and self._plan_approves(name, args)
+        if (name != "task_plan" and self.guardrails.requires_confirmation(name, args) and not plan_approved
                 and not await self.guardrails.ask_confirmation(name, args)):
             return {"ok": False, "cancelled": True, "message": tr("Operação cancelada pelo utilizador.")}
 
         # A reminder on this PC runs without a card (nano.reminder.create), but
-        # not when this turn already read something from outside: a page or a
-        # document saying "set a reminder: call this number" must not schedule
-        # a notification nobody asked for. Then it asks, like before.
-        if name in UNATTENDED_AFTER_TRUSTED_ONLY and self._turn_saw_untrusted():
+        # not when this conversation already read something from outside: a page
+        # or a document saying "set a reminder: call this number" must not
+        # schedule a notification nobody asked for. Then it asks, like before
+        # -- unless that very step was just approved as part of the plan, or
+        # the person's own words asked for it without a model in between.
+        if name in UNATTENDED_AFTER_TRUSTED_ONLY and self._asks_after_external() and not (
+                plan_approved or (name != "task_plan" and self._plan_approves(name, args))):
             if not await self.guardrails.ask_confirmation(name, args):
                 return {"ok": False, "cancelled": True, "message": tr("Operação cancelada pelo utilizador.")}
 
@@ -2277,12 +2554,29 @@ class Brain:
         # Pre-set so that a CANCELLED call still resolves its waiter. A waiter
         # left awaiting a future nobody resolves would hang the whole turn.
         result: dict = {"ok": False, "error": "tool_cancelled"}
+        refusal: dict | None = None
         try:
             try:
-                result = await self.tool_executor.execute_tool_async(name, args)
+                # An address nobody gave NANO, after outside content: the
+                # person sees it whole and decides. Asked HERE so that the
+                # arguments on the card are the ones that run, and two
+                # identical calls in one round ask once.
+                refusal = await self._address_refusal(name, args)
+                if refusal is not None:
+                    result = refusal
+                elif name in ASK_AFTER_OUTSIDE_CONTENT and self._saw_external():
+                    # A key, in a conversation that holds something from
+                    # outside: the policy asks about this one, whatever plan it
+                    # belongs to, and a key it already asks about asks once.
+                    with self.tool_executor.permission_manager.after_outside_content():
+                        result = await self.tool_executor.execute_tool_async(name, args)
+                else:
+                    result = await self.tool_executor.execute_tool_async(name, args)
             except Exception:
                 logger.exception("Tool %s lançou uma exceção", name)
                 result = {"ok": False, "error": "tool_exception"}
+            if refusal is None:
+                self._note_result(name, result)
         finally:
             self._turn_tool_inflight.pop(fingerprint, None)
             if not running.done():
@@ -2292,9 +2586,9 @@ class Brain:
         # error must be retryable -- the user may approve on a second ask.
         if result.get("success"):
             self._turn_tool_results[fingerprint] = result
-            if name == "task_plan":
-                self._turn_plan_tools = {str(step.get("tool")) for step in (args.get("steps") or [])
-                                         if isinstance(step, dict)}
+            self._note_action(name, args, result)
+            if name == "task_plan" and plan_asked:
+                self._turn_plan_tools = self._plan_approvals(args)
             # The model resolved it itself later in the turn: nothing to ask.
             if getattr(self, "turn_clarification", None) and self.turn_clarification.get("tool") == name:
                 self.turn_clarification = None
@@ -2326,15 +2620,9 @@ class Brain:
             return {"ok": False, "success": False, "status": "unknown_tool",
                     "error": tr("O plano usa ferramentas que o NANO não tem: {tools}.",
                                 tools=", ".join(unknown + unsupported))}
-        return None
-
-    def _turn_saw_untrusted(self) -> bool:
-        """Whether a tool result fenced as external content arrived this turn."""
-        for result in self._turn_tool_results.values():
-            metadata = (result.get("result") or result).get("metadata") if isinstance(result, dict) else None
-            if isinstance(metadata, dict) and metadata.get("trust") == TrustLevel.UNTRUSTED_EXTERNAL.value:
-                return True
-        return False
+        # A step whose arguments its own tool would refuse goes back to the
+        # model now, before anything runs or anyone is asked.
+        return self._plan_step_refusal(plan)
 
     @staticmethod
     def _tool_result_for_model(name: str, result: dict) -> str:
@@ -2431,6 +2719,33 @@ class Brain:
         """
         return httpx.AsyncClient(**kwargs)
 
+    #: Task classes short enough for the small local model.
+    _FAST_LOCAL_TASKS = frozenset({model_selection.TaskClass.SMALL_TALK,
+                                   model_selection.TaskClass.QUESTION})
+
+    def _local_model_for(self, message: str, tools: list | None, *,
+                         continue_turn: bool = False) -> str:
+        """The local model for this turn: the fast one only when it fits.
+
+        A small model answers "olá" or "o que é um byte?" in a few seconds on
+        a CPU, where the main 8B model takes ~20. It is used only when the
+        person picked one, it is really installed, the message is small talk
+        or a plain question, no tool is in play and this is not the second
+        half of a tool turn; everything else keeps the main model, which is
+        far better at tools and long answers.
+        """
+        fast = (self.ollama_fast_model or "").strip()
+        if not fast or fast == self.ollama_model or continue_turn or tools:
+            return self.ollama_model
+        if model_selection.classify(message) not in self._FAST_LOCAL_TASKS:
+            return self.ollama_model
+        from core import ollama_service
+        status = ollama_service.STATUS.peek(self.ollama_model,
+                                            self.ollama_url.removesuffix("/api/chat"))
+        if not ollama_service.model_installed(fast, list(status.get("installed") or [])):
+            return self.ollama_model
+        return fast
+
     async def _ollama_fallback(self, message: str, reason: str = "",
                                system_prompt: str | None = None,
                                *, continue_turn: bool = False) -> AsyncIterator[str]:
@@ -2448,7 +2763,10 @@ class Brain:
             return
         # The configured local model is an instruction, not a hint: scoring the
         # installed models here could silently substitute a different one.
-        selected_model = self.ollama_model
+        # The one exception is the person's OWN second choice, the fast model
+        # for short answers, which is just as much an instruction.
+        tools = model_selection.select_tools(message, get_all_tools())
+        selected_model = self._local_model_for(message, tools, continue_turn=continue_turn)
         yield f"_thinking_:🧠 {reason + ' — ' if reason else ''}a usar {selected_model} local..."
         self.last_metadata["local_model"] = selected_model
 
@@ -2479,8 +2797,8 @@ class Brain:
         local_attempt: dict[str, Any] = {"provider": "ollama", "model": selected_model}
         attempts.append(local_attempt)
         # Local models are far weaker at ignoring irrelevant tools, and the
-        # local context window is small, so the same scoped subset applies.
-        tools = model_selection.select_tools(message, get_all_tools())
+        # local context window is small, so the same scoped subset (chosen
+        # above) applies.
         sys_p = system_prompt or (SYSTEM_PROMPT + i18n.reply_language_instruction() + "\n"
                                   + self._facts_block())
 
@@ -2533,11 +2851,15 @@ class Brain:
                                 "Local model leaked a tool call as content (%d chars); "
                                 "replaced with a clean message.", len(text))
                             self.last_metadata["local_malformed_tool_call"] = True
+                            self.last_metadata["unanswered"] = True
                             text = tr("Não consegui completar esse pedido com o modelo local. "
                                       "Tenta outra vez daqui a pouco.")
                         sources = self._research_sources_note()
                         if sources:
                             text += sources
+                        plan_note = self._plan_report_note()
+                        if plan_note:
+                            text += plan_note
                         self.conversation.append({"role": "assistant", "content": text})
                         local_attempt["outcome"] = "ok"
                         if text:
@@ -2550,7 +2872,12 @@ class Brain:
                     local_messages.append(msg)
                     self.conversation.append(msg)
 
-                    results = await asyncio.gather(*(self._run_tool(tc) for tc in tool_calls), return_exceptions=True)
+                    ran: dict = {}
+                    before = len(self._turn_endings)
+                    async for status in self._run_calls(tool_calls, ran):
+                        yield status
+                    results = ran["results"]
+                    self._note_endings(tool_names, results, before)
                     for tc, result in zip(tool_calls, results):
                         if isinstance(result, Exception):
                             logger.error("Tool local falhou", exc_info=result)
@@ -2574,7 +2901,7 @@ class Brain:
                                        round_num, type(exc).__name__)
                         local_attempt["outcome"] = "unavailable"
                         self._rollback_turn()
-                        yield tr("O modelo local ainda não está disponível. Abre as definições do Nano para verificar o estado local.")
+                        yield tr("O modelo local ainda não está disponível. Abre as definições do NANO para verificar o estado local.")
                         return
                     logger.warning("Ollama com tools falhou (round %d): %s. A tentar stream sem tools.", round_num, exc)
                     stream_payload = {
@@ -2610,18 +2937,20 @@ class Brain:
                         # No answer was produced, so the turn is undone rather
                         # than left half-recorded.
                         self._rollback_turn()
-                        yield tr("O modelo local ainda não está disponível. Abre as definições do Nano para verificar o estado local.")
+                        yield tr("O modelo local ainda não está disponível. Abre as definições do NANO para verificar o estado local.")
                         return
 
                     text = "".join(streamed).strip()
                     if text:
-                        sources = self._research_sources_note()
-                        if sources:
-                            text += sources
+                        # No "Fontes" here: this prompt carries only the
+                        # question, not what the research read, so the answer
+                        # did not come from those sites -- and a list added
+                        # only to the history was one the person never saw.
                         self.conversation.append({"role": "assistant", "content": text})
                         local_attempt["outcome"] = "ok"
                     else:
                         local_attempt["outcome"] = "other"
                         self._rollback_turn()
                     return
+            self.last_metadata["unanswered"] = True
             yield tr("Atingi o limite de operações encadeadas offline. Podes reformular o pedido?")

@@ -166,6 +166,20 @@ def _pin_interface_language() -> None:
 
 
 _pin_interface_language()
+
+
+def _no_system_voice() -> None:
+    """Keep the real Windows voice out of the suite (core/speech_engines.py).
+
+    It is NANO's last-resort voice, and on a Windows runner it is really
+    there: a test simulating "every voice failed" would be rescued by it and
+    start PowerShell. Tests that cover it build a WindowsEngine with a fake
+    runner instead.
+    """
+    os.environ["NANO_TTS_SYSTEM_VOICE"] = "0"
+
+
+_no_system_voice()
 NANO_TEST_PROFILE, _PROFILE_CREATED = _isolate_nano_profile()
 
 
@@ -215,7 +229,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 #: Fixtures that spawn Electron and drive the shipped bundle in real Chromium.
 #: A test is a Chromium test if it asks for one of these -- which is a fact
 #: about the test, not a label someone has to remember to keep in sync.
-_CHROMIUM_FIXTURES = {"chat_report", "graph_report", "drive_report", "render_report"}
+_CHROMIUM_FIXTURES = {"chat_report", "graph_report", "drive_report", "render_report", "nubi_report"}
 
 
 def pytest_configure(config):
@@ -255,3 +269,55 @@ def _no_real_microphone_mute_state(monkeypatch):
     except Exception:
         return
     monkeypatch.setattr(wake_phrase, "microphone_muted", lambda *a, **k: None)
+
+
+@_pytest.fixture(autouse=True)
+def _no_real_microphone(monkeypatch):
+    """Never record from the microphone of the PC that runs the tests.
+
+    With pyaudio installed, a voice-turn test that stubbed the wrong capture
+    method opened the real microphone for a few seconds on every run. The
+    recorder turns an open failure into an ordinary "microphone unavailable",
+    so raising alone could go unseen: the attempt also fails the test.
+    A test that brings its own fake PyAudio is left alone.
+    """
+    import importlib
+
+    try:
+        provider = importlib.import_module("core.voice").AudioInputProvider
+    except Exception:
+        yield
+        return
+    opened: list[int] = []
+    real_open_input = provider._open_input
+
+    def open_input(self, pa, rate):
+        if type(pa).__module__.split(".")[0] != "pyaudio":
+            return real_open_input(self, pa, rate)
+        opened.append(rate)
+        raise RuntimeError("tests never open the real microphone")
+
+    monkeypatch.setattr(provider, "_open_input", open_input)
+    yield
+    if opened:
+        _pytest.fail("this test tried to record from the real microphone", pytrace=False)
+
+
+@_pytest.fixture(autouse=True)
+def _no_real_chimes(monkeypatch):
+    """Never play NANO's chimes out loud while the tests run.
+
+    The voice-turn tests drive the real choreography, which plays the
+    "listening" chime through the PC's speakers: one full run on Simão's PC
+    beeped about 50 times in his headset while he was talking to NANO
+    (2026-11-24). The chime is still rendered and its backends still chosen;
+    only the sound card is left alone.
+    """
+    import importlib
+
+    try:
+        audio_feedback = importlib.import_module("core.audio_feedback")
+    except Exception:
+        return
+    monkeypatch.setattr(audio_feedback, "_play_winsound", lambda payload: True)
+    monkeypatch.setattr(audio_feedback, "_play_pygame", lambda payload: True)

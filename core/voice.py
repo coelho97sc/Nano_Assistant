@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Iterable
 
-from core import listening, speech_filter
+from core import listening, response_meta, speech_engines, speech_filter
 from core.wake_word import WakeWordEngine
 from core.wake_phrase import WakePhraseEngine, WakePhraseState
 
@@ -449,19 +449,27 @@ class LocalSTTProvider(SpeechToTextProvider):
             if hint:
                 options["initial_prompt"] = hint
 
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fp:
-                fp.write(audio_bytes)
-                tmp_path = fp.name
+            # Samples, not a file path: the path route goes through PyAV, and
+            # faster-whisper 1.2.1 + av 19 fail there (see core/whisper_audio).
+            from core.whisper_audio import wav_samples
+
+            samples = wav_samples(audio_bytes)
+            tmp_path: str | None = None
+            if samples is None:
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fp:
+                    fp.write(audio_bytes)
+                    tmp_path = fp.name
             try:
                 started = time.perf_counter()
-                segments, _info = model.transcribe(tmp_path, **options)
+                segments, _info = model.transcribe(samples if samples is not None else tmp_path, **options)
                 text = " ".join(part.text.strip() for part in segments if part.text and part.text.strip()).strip()
                 elapsed = time.perf_counter() - started
             finally:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
             # Lengths and timings only -- never the transcript itself, which is
             # the user's private speech.
             logger.info("STT transcribe: model=%s %.2fs -> %d chars",
@@ -566,34 +574,117 @@ def _discard_scratch_audio(path: str) -> None:
         logger.warning("Ficheiro de audio temporario nao removido (%s): %s", path, exc)
 
 
+def _discard_unused_piece(task: "asyncio.Future") -> None:
+    if task.cancelled() or task.exception() is not None:
+        return
+    path, _engine = task.result()
+    _discard_scratch_audio(path)
+
+
 class LocalTTSProvider(TextToSpeechProvider):
+    """NANO's voice: the engine chain of core/speech_engines.py, played here.
+
+    The name is historical (it was edge-tts only). It now asks a
+    :class:`~core.speech_engines.SpeechChain` for audio -- Edge, the offline
+    voice, ElevenLabs or Windows, in the order the person chose, falling back
+    when one fails -- and plays it.
+
+    A reply is cut into pieces (:func:`speech_engines.split_for_speech`): the
+    first piece is synthesised, and while it PLAYS the next one is already
+    being synthesised. The voice starts after one short sentence, and there is
+    no silent gap between sentences while the next one is fetched.
+    """
+
     name = "local_tts"
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict | None = None, *, chain: "speech_engines.SpeechChain | None" = None,
+                 local_mode: Callable[[], bool] | None = None):
         super().__init__(config)
-        self.online = importlib.util.find_spec("edge_tts") is not None
+        self.chain = chain or speech_engines.SpeechChain()
+        #: Whether the AI mode is LOCAL (set by core/main.py). In LOCAL mode
+        #: only the voices of this PC speak (core/speech_engines.py).
+        self.local_mode = local_mode or (lambda: False)
+        self._generation = 0
+        self.refresh()
 
-    async def speak(self, text: str) -> bool:
+    def refresh(self) -> bool:
+        """Recompute ``online`` (after an install, a new key or a language change)."""
+        self.online = self.chain.available()
+        return self.online
+
+    def _is_local(self) -> bool:
+        try:
+            return bool(self.local_mode())
+        except Exception:
+            # Unknown is treated as LOCAL: the text stays on this PC.
+            logger.warning("could not read the AI mode; using offline voices", exc_info=True)
+            return True
+
+    def request(self) -> "speech_engines.SpeechRequest":
+        return speech_engines.SpeechRequest.from_config(self.config, local_mode=self._is_local())
+
+    def _synthesis(self, piece: str, request: "speech_engines.SpeechRequest") -> "asyncio.Task":
+        # The mode is read again for every piece: switching to LOCAL in the
+        # middle of a long answer keeps the rest of it on this PC.
+        if self._is_local():
+            request.local_mode = True
+        return asyncio.ensure_future(self.chain.synthesize(piece, request))
+
+    def status(self) -> dict:
+        payload = super().status()
+        try:
+            payload["speech"] = self.chain.status(self.request())
+        except Exception:
+            logger.debug("speech status unavailable", exc_info=True)
+        return payload
+
+    async def speak(self, text: str, *, request: "speech_engines.SpeechRequest | None" = None) -> bool:
         if not text or not text.strip():
             return False
         if not self.online:
             raise ProviderError("local TTS provider unavailable")
+        request = request or self.request()
+        pieces = speech_engines.split_for_speech(text) or [text.strip()]
+        generation = self._generation
+        spoke = False
+        pending: asyncio.Task | None = self._synthesis(pieces[0], request)
         try:
-            import edge_tts
-
-            communicate = edge_tts.Communicate(text, self.voice_name, rate=self.speed, volume=self.config.get("volume", "+0%"))
-            temp_fp = _new_scratch_audio_path(".mp3")
-            try:
-                await communicate.save(temp_fp)
-                await _play_audio_file(temp_fp)
-            finally:
-                _discard_scratch_audio(temp_fp)
-            return True
-        except Exception as exc:  # pragma: no cover - required for graceful fallback
-            logger.warning("local TTS failed: %s", exc)
-            raise ProviderError(str(exc)) from exc
+            for index in range(len(pieces)):
+                try:
+                    # Shielded: if this speech is cancelled from outside, the
+                    # synthesis still ends and its file is deleted (below),
+                    # instead of a thread writing a file nobody removes.
+                    path, _engine = await asyncio.shield(pending)
+                except speech_engines.SynthesisError as exc:
+                    pending = None
+                    logger.warning("local TTS failed: %s", exc)
+                    if spoke:
+                        return True  # what was said stays said; the rest is lost
+                    raise ProviderError(str(exc)) from exc
+                pending = None
+                if index + 1 < len(pieces) and generation == self._generation:
+                    pending = self._synthesis(pieces[index + 1], request)
+                try:
+                    if generation != self._generation:
+                        break  # stopped while this piece was being made
+                    await _play_audio_file(path)
+                    spoke = True
+                finally:
+                    _discard_scratch_audio(path)
+                if generation != self._generation:
+                    break
+            return spoke
+        finally:
+            if pending is not None:
+                # A piece made for nothing (stopped, or playback failed): its
+                # file is deleted when the synthesis ends. Not cancelled: a
+                # cancelled Edge download skipped its own cleanup, and an
+                # offline voice keeps writing in its thread anyway, so each
+                # interruption left an orphan nano-audio file in %TEMP%.
+                pending.add_done_callback(_discard_unused_piece)
 
     def stop(self) -> None:
+        self._generation += 1
         try:
             import pygame
 
@@ -614,8 +705,14 @@ class AudioInputProvider(BaseProvider):
     # The background refresh of an expired cache (see list_devices).
     _device_refreshing: bool = False
     _device_refresh_tried_at: float = float("-inf")
+    # PortAudio's default host API (MME on Windows), from the last enumeration.
+    _default_host_api: int | None = None
 
     _FRAMES_PER_BUFFER = 1024
+    # A chosen device that hands back audio faster than real time is not
+    # recording (see _flows_in_real_time). Checked once per device and rate.
+    _REALTIME_CHECK_BLOCKS = 6
+    _device_verdicts: dict[tuple[int, int], bool] = {}
 
     def __init__(self, config: dict | None = None):
         self.config = config or {}
@@ -675,6 +772,82 @@ class AudioInputProvider(BaseProvider):
             cls._refresh_devices_in_background()
         return cached
 
+    def input_devices(self) -> list[dict[str, Any]]:
+        """The microphones to offer in Definições: ONE entry per microphone.
+
+        PortAudio lists every microphone once per Windows audio system (MME,
+        DirectSound, WASAPI, WDM-KS), so a headset appeared four times under
+        almost the same name. Only the default one (MME) is safe to record
+        from at any sample rate: on Simão's PC the DirectSound copy of a
+        HyperX headset returned junk instantly (2026-11-24), so the NANO
+        "heard" loud noise, never speech. Only the default system's entries
+        are offered; the chosen device stays listed even if it is another one.
+        """
+        devices = [d for d in self.list_devices() if int(d.get("maxInputChannels") or 0) > 0]
+        default_api = type(self)._default_host_api
+        if default_api is None or not any(d.get("hostApi") is not None for d in devices):
+            return devices
+        return [d for d in devices
+                if d.get("hostApi") == default_api or d.get("index") == self.device_index]
+
+    #: Set when the chosen microphone failed the real-time check and NANO is
+    #: recording from the system default instead (shown in Definições).
+    device_problem: str | None = None
+
+    def _flows_in_real_time(self, stream: Any, rate: int) -> bool:
+        """Does this stream deliver audio at the speed of time?
+
+        A real microphone needs ~0.38 s to fill six 1024-sample blocks at
+        16 kHz. A broken one (a DirectSound headset, measured 2026-11-24)
+        returns seconds of junk in no time, which looked like constant loud
+        "audio" with no speech in it: the island opened and closed at once.
+        """
+        blocks = self._REALTIME_CHECK_BLOCKS
+        started = time.perf_counter()
+        for _ in range(blocks):
+            stream.read(self._FRAMES_PER_BUFFER, exception_on_overflow=False)
+        elapsed = time.perf_counter() - started
+        expected = blocks * self._FRAMES_PER_BUFFER / float(rate)
+        return elapsed >= expected * 0.4
+
+    def _open_input(self, pa: Any, rate: int) -> Any:
+        """Open the capture stream on the chosen microphone, or the default if it is broken."""
+        import pyaudio
+
+        def open_on(index: Any) -> Any:
+            return pa.open(format=pyaudio.paInt16, channels=self.channels, rate=rate, input=True,
+                           input_device_index=index, frames_per_buffer=self._FRAMES_PER_BUFFER)
+
+        index = self.device_index
+        if index is None:
+            return open_on(None)
+        key = (int(index), int(rate))
+        verdict = type(self)._device_verdicts.get(key)
+        try:
+            stream = open_on(index)
+        except Exception as exc:
+            logger.warning("[Mic] chosen device %s could not open (%s); using the system default", index, exc)
+            self.device_problem = "open_failed"
+            return open_on(None)
+        if verdict is None:
+            try:
+                verdict = self._flows_in_real_time(stream, rate)
+            except Exception:
+                verdict = False
+            type(self)._device_verdicts[key] = verdict
+        if verdict:
+            self.device_problem = None
+            return stream
+        logger.warning("[Mic] chosen device %s returns audio faster than real time (not a working "
+                       "recording); using the system default microphone instead", index)
+        self.device_problem = "not_recording"
+        try:
+            stream.stop_stream()
+            stream.close()
+        except Exception:
+            pass
+        return open_on(None)
+
     @classmethod
     def _enumerate_devices(cls) -> list[dict[str, Any]] | None:
         """One PortAudio enumeration into the shared cache. None when skipped or failed."""
@@ -700,7 +873,12 @@ class AudioInputProvider(BaseProvider):
                         "index": idx,
                         "name": info.get("name", f"device-{idx}"),
                         "maxInputChannels": info.get("maxInputChannels", 0),
+                        "hostApi": info.get("hostApi"),
                     })
+                try:
+                    cls._default_host_api = int(pa.get_default_host_api_info().get("index"))
+                except Exception:
+                    cls._default_host_api = None
             finally:
                 pa.terminate()
             cls._device_cache = devices
@@ -756,18 +934,12 @@ class AudioInputProvider(BaseProvider):
 
                 rate = sample_rate or self.sample_rate
                 self._pyaudio = pyaudio.PyAudio()
-                self._stream = self._pyaudio.open(
-                    format=pyaudio.paInt16,
-                    channels=self.channels,
-                    rate=rate,
-                    input=True,
-                    input_device_index=self.device_index,
-                    frames_per_buffer=self._FRAMES_PER_BUFFER,
-                )
+                self._stream = self._open_input(self._pyaudio, rate)
                 self._stream_rate = rate
                 _MIC_STREAM_OPEN.set()
-                logger.info("[Mic] persistent stream open (rate=%d device=%s)",
-                            rate, self.device_index)
+                logger.info("[Mic] persistent stream open (rate=%d device=%s%s)",
+                            rate, self.device_index,
+                            " -> system default" if self.device_problem else "")
                 return True
             except Exception as exc:
                 self._teardown_stream_locked()
@@ -872,14 +1044,7 @@ class AudioInputProvider(BaseProvider):
                 import pyaudio
 
                 audio = pyaudio.PyAudio()
-                stream = audio.open(
-                    format=pyaudio.paInt16,
-                    channels=self.channels,
-                    rate=rate,
-                    input=True,
-                    input_device_index=self.device_index,
-                    frames_per_buffer=self._FRAMES_PER_BUFFER,
-                )
+                stream = self._open_input(audio, rate)
                 one_shot = stream
 
                 def read_block() -> bytes | None:
@@ -934,14 +1099,7 @@ class AudioInputProvider(BaseProvider):
 
                 rate = sample_rate or self.sample_rate
                 audio = pyaudio.PyAudio()
-                stream = audio.open(
-                    format=pyaudio.paInt16,
-                    channels=self.channels,
-                    rate=rate,
-                    input=True,
-                    input_device_index=self.device_index,
-                    frames_per_buffer=1024,
-                )
+                stream = self._open_input(audio, rate)
                 frames = []
                 for _ in range(int(rate / 1024 * duration_seconds)):
                     frames.append(stream.read(1024, exception_on_overflow=False))
@@ -1110,7 +1268,7 @@ class VoiceEngine:
         if not self.stt_provider.online:
             blockers.append("speech-to-text runtime (faster-whisper) not installed")
         if not self.tts_provider.online:
-            blockers.append("text-to-speech runtime (edge-tts) not installed")
+            blockers.append("no text-to-speech engine available (edge-tts, local voice or Windows)")
         if blockers:
             return VoiceReadiness.SETUP_REQUIRED, blockers
 
@@ -1301,11 +1459,13 @@ class VoiceRuntime:
         # UI notifications, injected by the host so this module never imports
         # eel. Absent hooks are simply not called.
         self._on_phase: Callable[[str, str], None] | None = None
-        self._on_exchange: Callable[[str, str, str], None] | None = None
+        self._on_exchange: Callable[[str, str, str, bool], None] | None = None
         self._on_activation: Callable[[str], None] | None = None
         # The reply being spoken WHILE the Brain still writes it (see
         # SentenceSpeaker). Set only for the length of one exchange.
         self._live_speaker: "SentenceSpeaker | None" = None
+        #: Whether the last reply was an answer, or the reason there is none.
+        self._answered = True
 
     # ------------------------------------------------------------- observers
 
@@ -1313,7 +1473,7 @@ class VoiceRuntime:
         self,
         *,
         on_phase: Callable[[str, str], None] | None = None,
-        on_exchange: Callable[[str, str, str], None] | None = None,
+        on_exchange: Callable[[str, str, str, bool], None] | None = None,
         on_activation: Callable[[str], None] | None = None,
     ) -> None:
         """Attach the host's UI notifications to the voice turn.
@@ -1334,11 +1494,11 @@ class VoiceRuntime:
         except Exception:
             logger.debug("voice phase notification failed: %s", phase, exc_info=True)
 
-    def _exchange(self, turn_id: str, user_text: str, assistant_text: str) -> None:
+    def _exchange(self, turn_id: str, user_text: str, assistant_text: str, answered: bool = True) -> None:
         if self._on_exchange is None:
             return
         try:
-            self._on_exchange(turn_id, user_text, assistant_text)
+            self._on_exchange(turn_id, user_text, assistant_text, answered)
         except Exception:
             logger.debug("voice exchange notification failed", exc_info=True)
 
@@ -1429,7 +1589,8 @@ class VoiceRuntime:
 
     async def _direct_chat(self, text: str) -> str:
         if self.brain is None:
-            return "O Nano não está disponível no momento."
+            self._answered = False
+            return "O NANO não está disponível no momento."
         chunks: list[str] = []
         try:
             # A spoken turn: the Brain asks the model for a short spoken reply.
@@ -1447,7 +1608,12 @@ class VoiceRuntime:
             speaker = getattr(self, "_live_speaker", None)
             if speaker is not None:
                 speaker.feed(token)
-        return "".join(chunks).strip() or "Não consegui responder a esse pedido no momento."
+        said = "".join(chunks).strip()
+        # Asked here and nowhere later: by the time this has been spoken, a
+        # typed or phone turn may have replaced the Brain's record of it.
+        self._answered = bool(said) and not response_meta.went_unanswered(
+            getattr(self.brain, "last_metadata", None))
+        return said or "Não consegui responder a esse pedido no momento."
 
     async def process_request(self, transcript: str, *, session_context: dict | None = None) -> dict:
         normalized = self._normalize_request(transcript, session_context=session_context)
@@ -1467,11 +1633,12 @@ class VoiceRuntime:
         # the policy, the permissions and the guardrails, so a gate in front of
         # it only ever took working requests away.
         self.session.thinking()
+        self._answered = True
         response = await self._direct_chat(normalized["text"])
         self.session.cancel()
         # The transcript travels with the result so the UI can show what
         # was actually said rather than the wake phrase that preceded it.
-        return {"ok": True, "mode": "quick", "response": response,
+        return {"ok": True, "mode": "quick", "response": response, "answered": self._answered,
                 "transcript": normalized["text"], "task": None}
 
     async def speak_response(self, text: str) -> bool:
@@ -1644,7 +1811,7 @@ class VoiceRuntime:
             "error": "voice_turn_in_progress",
             "active_source": status.get("source"),
             "phase": status.get("phase"),
-            "detail": "O Nano já está a ouvir. Espera que este turno termine.",
+            "detail": "O NANO já está a ouvir. Espera que este turno termine.",
         }
 
     def _take_microphone(self) -> bool:
@@ -1806,7 +1973,7 @@ class VoiceRuntime:
                     logger.warning("Activação sem som de confirmação audível.")
 
             self._activation(transcript)
-            self._phase("WAKE_DETECTED", "Nano acordou")
+            self._phase("WAKE_DETECTED", "NANO acordou")
 
             # 2. Take sole ownership of the microphone.
             if source != "wake_phrase":
@@ -1921,7 +2088,7 @@ class VoiceRuntime:
             result["turn_id"] = turn_id
             self._exchange(turn_id,
                            str(result.get("transcript") or transcript or ""),
-                           str(response))
+                           str(response), result.get("answered") is not False)
 
             should_speak, reason = self.speaking_decision(source, str(response), speak=speak)
             tts_enabled, voice_reply_tts = self._tts_settings()
@@ -2078,6 +2245,10 @@ _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"'”»)]*\s+|\n+")
 #: The first sentence is spoken alone, as early as possible; a piece shorter
 #: than this waits for the next one ("Ok." on its own sounds clipped).
 MIN_FIRST_CHUNK = 12
+#: Where NANO's list of sources starts under a research answer: nothing from
+#: there on is spoken (speech_text drops it from a whole answer; a streamed
+#: answer is cut into lines first, so it must stop here instead).
+_SOURCES_START = re.compile(r"(?:^|\n)\*\*(?:Fontes|Sources)\b")
 
 
 class SentenceSpeaker:
@@ -2108,15 +2279,21 @@ class SentenceSpeaker:
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._fed = False
+        self._sources = False
 
     # ── input ────────────────────────────────────────────────────────────
     def has_text(self) -> bool:
         return self._fed
 
     def feed(self, token: str) -> None:
-        if self._cancelled or self._finished or not token:
+        if self._cancelled or self._finished or self._sources or not token:
             return
         self._buffer += token
+        start = _SOURCES_START.search(self._buffer)
+        if start is not None:
+            # "Fontes 1. Liga Portugal — ligaportugal.pt…" was read aloud.
+            self._buffer = self._buffer[:start.start()]
+            self._sources = True
         if self._buffer.strip():
             self._fed = True
         self._cut()
@@ -2239,6 +2416,8 @@ _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}[-|: ]*$", re.M)
 _LINE_MARK = re.compile(r"^\s{0,3}(?:#{1,6}|>|[-*+•]|\d{1,2}[.)])\s+", re.M)
 _EMPHASIS = re.compile(r"(\*{1,3}|_{2,3}|~~)")
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
+#: The name in capitals is read letter by letter by some voices ("N-A-N-O").
+_NAME_CAPS = re.compile(r"\bNANO\b")
 #: Longest stretch spoken in one go. A spoken answer should be short anyway
 #: (VOICE_STYLE_RULES); this only stops a long one becoming minutes of audio.
 SPEECH_LIMIT = 700
@@ -2263,6 +2442,7 @@ def speech_text(text: str, limit: int = SPEECH_LIMIT) -> str:
     clean = clean.replace("|", ", ")
     clean = _EMPHASIS.sub("", clean)
     clean = _EMOJI.sub("", clean)
+    clean = _NAME_CAPS.sub("Nano", clean)
     # Each line ends in a pause: list items and headings run together otherwise.
     lines = [" ".join(line.split()).strip(" ,") for line in clean.splitlines()]
     clean = " ".join(line if line[-1] in ".!?:;," else f"{line}." for line in lines if line)

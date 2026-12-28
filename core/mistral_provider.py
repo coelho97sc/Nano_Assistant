@@ -726,7 +726,7 @@ def describe_mistral(configured_model: str = "", complex_model: str = "") -> dic
         return {**base, "state": ProviderState.SETUP_REQUIRED.value,
                 "models": ids, "records": records,
                 "model_source": model_defaults.SOURCE_NONE,
-                "detail": (tr("Nenhum modelo Mistral desta conta serve para o Nano. Encontrados: {p0}.", p0=', '.join(ids[:4]) or 'nenhum'))}
+                "detail": (tr("Nenhum modelo Mistral desta conta serve para o NANO. Encontrados: {p0}.", p0=', '.join(ids[:4]) or 'nenhum'))}
 
     fast_ok = fast in ids
     strong_ok = strong in ids

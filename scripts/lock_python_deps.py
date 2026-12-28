@@ -83,7 +83,13 @@ EXCLUDE_NEWER = "2026-11-12T00:00:00Z"
 #: {"aiohttp": "2026-10-02T00:00:00Z"}; or earlier, to hold one package back.
 #: Each entry appears in the header of every lock, so an exception can never be
 #: silent.
-EXCLUDE_NEWER_PACKAGE: dict[str, str] = {}
+EXCLUDE_NEWER_PACKAGE: dict[str, str] = {
+    # Security: CVE-2026-150312 and CVE-2026-150311 (a crafted PDF exhausts
+    # memory) are fixed in 7.2.0, and 7.3.1 to 7.4.2 close more limits of the
+    # same kind on the text-extraction path NANO uses. 7.4.2 was four days old
+    # when this was written: a stated exception to the seven-day rule.
+    "pypdf": "2026-12-20T00:00:00Z",
+}
 
 #: The compiler every lock is generated and checked with. It must equal the pin
 #: in requirements-tools.txt; tests/test_python_dependency_locks.py holds them

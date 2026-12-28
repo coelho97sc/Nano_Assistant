@@ -9,7 +9,10 @@ from typing import Any
 
 import httpx
 
+from core import attachments
+from core.i18n import tr
 from core.memory import get_memory
+from core.safe_http import public_async_client
 
 logger = logging.getLogger("nano.plugins.smart_life")
 
@@ -30,7 +33,7 @@ async def send_iot_command(device: str, action: str,
         payload["value"] = value
 
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with public_async_client(timeout=10) as client:
             resp = await client.post(webhook_url, json=payload)
             resp.raise_for_status()
             return {
@@ -53,8 +56,8 @@ async def phone_notification(message: str, webhook_url: str | None = None) -> di
     if not webhook_url:
         return {"error": "webhook_url não configurado para notificações mobile."}
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(webhook_url, json={"message": message, "title": "Nano"})
+        async with public_async_client(timeout=10) as client:
+            resp = await client.post(webhook_url, json={"message": message, "title": "NANO"})
             return {"success": resp.status_code < 400, "message": message}
     except Exception as exc:
         return {"error": f"Falha ao enviar notificação: {exc}"}
@@ -62,46 +65,64 @@ async def phone_notification(message: str, webhook_url: str | None = None) -> di
 
 # ─── RAG sobre PDFs locais ────────────────────────────────────────────────────
 
+#: The most text indexed from one document. A full 60-page text has about half
+#: of this; more than it is a file built to be heavy.
+MAX_INDEX_CHARS = 400_000
+
+
 def index_pdf(file_path: str) -> dict:
-    """Indexa um PDF para pesquisa local (RAG)."""
+    """Indexa um PDF para pesquisa local (RAG).
+
+    Os limites de tamanho e de páginas são os dos PDFs anexados ao chat
+    (core/attachments.py): um ficheiro preparado para gastar a memória do PC é
+    recusado aqui tal como lá.
+    """
     path = Path(file_path)
-    if not path.exists():
-        return {"error": f"Ficheiro não encontrado: {file_path}"}
-
+    if not path.is_file():
+        return {"error": tr("Ficheiro não encontrado: {name}", name=file_path)}
+    size_mb = attachments.MAX_PDF_BYTES // (1024 * 1024)
+    too_big = tr("Este PDF é demasiado grande para indexar: o máximo é {size} MB.", size=size_mb)
     try:
-        # Extrai texto do PDF
-        try:
-            import pypdf
-            reader = pypdf.PdfReader(str(path))
-            text   = "\n".join(page.extract_text() or "" for page in reader.pages)
-        except ImportError:
-            try:
-                import pdfplumber
-                with pdfplumber.open(str(path)) as pdf:
-                    text = "\n".join(p.extract_text() or "" for p in pdf.pages)
-            except ImportError:
-                return {"error": "Instala 'pypdf' ou 'pdfplumber': pip install pypdf"}
+        # O tamanho é visto antes de ler, e a leitura para no limite mesmo que
+        # o ficheiro cresça entretanto.
+        if path.stat().st_size > attachments.MAX_PDF_BYTES:
+            return {"error": too_big}
+        with path.open("rb") as handle:
+            raw = handle.read(attachments.MAX_PDF_BYTES + 1)
+        read = attachments.read_pdf(raw, max_chars=MAX_INDEX_CHARS)
+        if read.problem:
+            return {"error": {
+                "too_big": too_big,
+                "no_reader": tr("Falta o leitor de PDF neste PC."),
+                "encrypted": tr("“{name}” está protegido por palavra-passe e não pode ser lido.", name=path.name),
+                "damaged": tr("Não consegui ler “{name}”: o ficheiro parece estar danificado.", name=path.name),
+                "no_text": tr("“{name}” não tem texto selecionável; pode ser uma digitalização.", name=path.name),
+            }[read.problem]}
 
-        if not text.strip():
-            return {"error": f"PDF sem texto extraível: {path.name}"}
-
-        mem = get_memory()
-        success = mem.index_document(
-            doc_id   = path.stem,
-            text     = text,
-            metadata = {"filename": path.name, "path": str(path)},
+        text = "\n".join(page for _number, page in read.pages)[:MAX_INDEX_CHARS]
+        success = get_memory().index_document(
+            doc_id=path.stem,
+            text=text,
+            metadata={"filename": path.name, "path": str(path)},
         )
-
+        if not success:
+            return {"error": tr("Não consegui guardar “{name}” na memória.", name=path.name)}
+        message = tr("“{name}” indexado! Agora posso responder a perguntas sobre ele.", name=path.name)
+        if read.truncated:
+            message += " " + tr("É um documento grande: só li as primeiras {read} de {total} páginas.",
+                                read=read.pages_read, total=read.total_pages)
         return {
-            "success":   success,
-            "file":      path.name,
-            "chars":     len(text),
-            "pages":     text.count("\n\n"),
-            "message":   f"'{path.name}' indexado! Agora posso responder perguntas sobre ele.",
+            "success": True,
+            "file": path.name,
+            "chars": len(text),
+            "pages": read.pages_read,
+            "total_pages": read.total_pages,
+            "truncated": read.truncated,
+            "message": message,
         }
-
     except Exception as exc:
-        return {"error": f"Falha ao indexar PDF: {exc}"}
+        logger.warning("Falha ao indexar um PDF: %s", type(exc).__name__)
+        return {"error": tr("Não consegui ler “{name}”: o ficheiro parece estar danificado.", name=path.name)}
 
 
 def search_documents(query: str, n_results: int = 5) -> dict:
@@ -132,7 +153,7 @@ def get_tools() -> list[dict]:
             "description": "Envia comando para dispositivo IoT (luzes, tomadas, etc.) via webhook REST.",
             "parameters": {"type": "object", "required": ["device","action"], "properties": {
                 "device":      {"type": "string", "description": "Nome do dispositivo (ex: 'luz_sala')"},
-                "action":      {"type": "string", "description": "Acção (ex: 'on', 'off', 'dim')"},
+                "action":      {"type": "string", "description": "Ação (ex: 'on', 'off', 'dim')"},
                 "value":       {"type": "number",  "description": "Valor opcional (ex: brilho 50)"},
                 "webhook_url": {"type": "string",  "description": "URL do hub IoT"},
             }},
@@ -147,7 +168,7 @@ def get_tools() -> list[dict]:
         }},
         {"type": "function", "function": {
             "name": "rag_index_pdf",
-            "description": "Indexa um PDF local para que o Nano possa responder perguntas sobre ele.",
+            "description": "Indexa um PDF local para que o NANO possa responder perguntas sobre ele.",
             "parameters": {"type": "object", "required": ["file_path"], "properties": {
                 "file_path": {"type": "string", "description": "Caminho completo para o PDF"},
             }},

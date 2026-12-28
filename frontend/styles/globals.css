@@ -821,11 +821,9 @@ kbd {
   flex: none; display: flex; align-items: center; gap: var(--sp-2);
   padding: 8px 12px 10px; border-top: 1px solid var(--border);
 }
-.rail__footer .rail-nav__item { flex: 1; min-width: 0; }
-.rail__version {
-  flex: none; font-size: 11px; color: var(--text-dim);
-  font-variant-numeric: tabular-nums; padding-right: 4px;
-}
+/* "Definições" is never cut: the row keeps its own width and whatever does not
+   fit beside it wraps. The version lives in Definições → Sobre. */
+.rail__footer .rail-nav__item { flex: 1 0 auto; width: auto; }
 .rail[data-mode="collapsed"] .rail__footer { justify-content: center; padding: 8px 0 12px; }
 .rail[data-mode="collapsed"] .rail__footer .rail-nav__item { flex: none; }
 
@@ -1074,16 +1072,24 @@ kbd {
    Chatbot UI's rows: every turn has a header with an avatar and a name, and
    both sides share one left-aligned reading column. Every turn sits on the
    same page background -- the avatar and the name tell the sides apart, not
-   a colour. Only a failed turn gets a band (danger-soft), painted full width
-   with a spread box-shadow and clipped to the row's own height, so the
-   reading column itself never widens. */
+   a colour. A failed turn is no exception: its reason is a quiet card inside
+   the column (.turn-failure). */
 .msg { position: relative; padding: 18px 0 20px; min-width: 0; }
 .msg { animation: nano-enter var(--motion-base) var(--motion-ease) both; }
-.msg--error {
-  background: var(--danger-soft);
-  box-shadow: 0 0 0 100vmax var(--danger-soft);
-  clip-path: inset(0 -100vmax);
+
+/* Why there is no answer. The danger colour is on the icon only: the words and
+   the one button are read like the rest of the conversation. */
+.turn-failure {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); min-width: 0;
+  border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+  background: var(--surface-raised);
 }
+.msg__body + .turn-failure { margin-top: var(--sp-3); }
+.turn-failure__icon { flex: none; display: grid; color: var(--danger); }
+.turn-failure__words { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.turn-failure__title { font-size: var(--fs-base); font-weight: 600; color: var(--text); }
+.turn-failure__detail { font-size: var(--fs-sm); line-height: 1.5; color: var(--text-secondary); }
 
 .msg__head { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 30px; margin-bottom: 6px; }
 .msg__avatar { flex: none; width: 24px; height: 24px; }
@@ -1097,7 +1103,7 @@ kbd {
 /* The actions row sits UNDER the turn, where every chat app puts it. It
    appears with the pointer and with keyboard focus; the latest answer keeps it
    visible (pinned), and where there is no hover at all it is always visible. */
-.msg__actions { display: flex; gap: 2px; margin: var(--sp-2) 0 0 -6px; opacity: 0; transition: opacity var(--transition); }
+.msg__actions { display: flex; align-items: center; gap: 2px; margin: var(--sp-2) 0 0 -6px; opacity: 0; transition: opacity var(--transition); }
 .msg:hover .msg__actions, .msg__actions:focus-within, .msg__actions--pinned { opacity: 1; }
 @media (hover: none) { .msg__actions { opacity: 1; } }
 
@@ -1216,6 +1222,15 @@ kbd {
   background: var(--warning-soft); color: var(--warning);
 }
 .msg__meta-panel { margin-top: var(--sp-2); }
+/* Another AI answered because the usual one failed: warning, filled (state
+   "waiting / fallback"), said in words, quiet enough to sit under any answer. */
+.msg__fallback {
+  display: flex; align-items: center; gap: 6px; margin: var(--sp-2) 0 0;
+  font-size: var(--fs-xs); color: var(--text-muted); min-width: 0;
+}
+.msg__fallback-dot {
+  flex: none; width: 7px; height: 7px; border-radius: var(--r-full); background: var(--warning);
+}
 .msg__meta .kv {
   padding: var(--sp-3);
   background: var(--surface-raised); border: 1px solid var(--border);
@@ -1250,14 +1265,18 @@ kbd {
 .tool-card__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-card__toggle { flex: none; font-size: var(--fs-xs); color: var(--text-dim); }
 .tool-card__toggle:hover { color: var(--text); }
+/* How it ended, in words, at the end of the row. Success stays quiet; what
+   needs a second look carries its colour in the words as well as the icon. */
+.tool-card__ending { flex: none; font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
+.tool-card__icon { color: var(--text-muted); }
 .tool-card--ok .tool-card__icon { color: var(--st-ready); }
 /* A running tool is tinted; a finished one is not. Colour alone never
    carries it — the icon and the label change too. */
 .tool-card--running { background: var(--information-soft); border-color: var(--information); }
 .tool-card--running .tool-card__icon { color: var(--information); }
-.tool-card--error .tool-card__icon { color: var(--st-error); }
-.tool-card--approval { border-color: var(--warning); }
-.tool-card--approval .tool-card__icon { color: var(--st-approval); }
+.tool-card--failed :is(.tool-card__icon, .tool-card__ending) { color: var(--st-error); }
+.tool-card--refused :is(.tool-card__icon, .tool-card__ending),
+.tool-card--blocked :is(.tool-card__icon, .tool-card__ending) { color: var(--warning); }
 .tool-card__details {
   border-top: 1px solid var(--border); padding: var(--sp-3);
   background: var(--bg-sunken); font-family: var(--font-mono);
@@ -1278,12 +1297,10 @@ kbd {
   .thinking__text { animation: none; background: none; color: var(--text-muted); }
 }
 .thinking--standalone { display: flex; padding: var(--sp-4) 0; }
-.thinking__mark {
-  position: relative; display: inline-grid; place-items: center; width: 27px; height: 24px;
-  flex: none; overflow: hidden;
-}
-.thinking__mark .nano-mark { width: 27px; height: 22px; }
-.thinking__mark::after {
+/* The face beside the shimmering text. The N, which has no expression to
+   change, gets a quiet sweep of light instead. */
+.thinking__face { position: relative; }
+.thinking__face[data-face="mark"]::after {
   content: ""; position: absolute; inset: 0;
   background: linear-gradient(105deg, transparent 30%, rgba(155, 199, 255, .35) 50%, transparent 70%) 100% 0 / 250% 100%;
   -webkit-mask: url('/branding/nano-symbol.png') center / contain no-repeat;
@@ -2153,6 +2170,15 @@ kbd {
 .choice-chip:disabled { cursor: default; opacity: 0.55; }
 .choice-chip[aria-pressed="true"] { opacity: 1; border-color: var(--accent); }
 .msg__choices-more { align-self: center; font-size: var(--fs-sm); }
+/* Buttons under a notice NANO said by itself (core/notice_gate.py). */
+.notice-actions { align-items: center; }
+.notice-actions__mute {
+  background: none; border: 0; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm);
+  color: var(--text-muted); font: inherit; font-size: var(--fs-sm); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-dim);
+}
+.notice-actions__mute:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-hover); }
+.notice-actions__mute:disabled { cursor: default; text-decoration: none; }
 
 /* ── Work modes (PC -> Modos) ─────────────────────────────────────────── */
 .work-mode__steps { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px;
@@ -2305,6 +2331,40 @@ kbd {
 }
 
 /* ============================================================================
+   NANO'S FACE — Nubi, or the N when she is switched off (components/
+   NanoFace.tsx). One square for both, so switching moves nothing. The drawing
+   is electron/overlay/nubi.js, shared with the island; here are only the two
+   colours that depend on the theme, and her motion.
+   ========================================================================== */
+.nano-face { display: grid; place-items: center; flex: none; }
+.nubi { display: block; flex: none; overflow: visible; }
+.nubi__edge { fill: none; stroke: transparent; }
+.nubi__alert { fill: #F2C14E; }
+/* On white, the outline and the warning each clear 3:1 against the page. */
+:root[data-theme="light"] .nubi__edge { stroke: #6A92D1; }
+:root[data-theme="light"] .nubi__alert { fill: #C4850E; }
+
+/* Motion, large only. Small, she is still: a moving 24px face is a blur. A
+   blink every nine seconds at rest (Nubi.tsx keeps the time), the mouth while
+   she speaks, and nothing else. */
+.nubi__eyes, .nubi__mouth { transform-box: fill-box; transform-origin: center; }
+.nubi--blink-a .nubi__eyes { animation: nubi-blink-a 180ms ease-in-out 1; }
+.nubi--blink-b .nubi__eyes { animation: nubi-blink-b 180ms ease-in-out 1; }
+.nubi--large .nubi__mouth { animation: nubi-speak 900ms ease-in-out infinite; }
+@keyframes nubi-blink-a { 50% { transform: scaleY(.1); } }
+@keyframes nubi-blink-b { 50% { transform: scaleY(.1); } }
+@keyframes nubi-speak { 50% { transform: scaleY(.5); } }
+@media (prefers-reduced-motion: reduce) {
+  .nubi * { animation: none !important; }
+}
+:root[data-reduce-motion="true"] .nubi * { animation: none !important; }
+
+.voice-mode__orb .nano-face { position: relative; }
+@media (max-width: 640px) {
+  .voice-mode__orb .nano-face { transform: scale(.75); }
+}
+
+/* ============================================================================
    SIDE PANEL — one long answer or code block, read beside the chat.
    ========================================================================== */
 .chat-split { flex: 1; display: flex; min-height: 0; min-width: 0; }
@@ -2348,3 +2408,21 @@ kbd {
    offers the existing names as chips. */
 .rail-group__head[data-kind="project"] { display: flex; align-items: center; gap: 6px; }
 .rail-projects { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+/* PC -> Modos -> Rotinas (core/suggestions.py). */
+.routine-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--sp-3); }
+@media (max-width: 640px) { .routine-form { grid-template-columns: minmax(0, 1fr); } }
+.routine-list { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-2); }
+.routine-list__item {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); min-width: 0;
+  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-md);
+}
+.routine-list__item > span:first-child { flex: 1 1 220px; min-width: 0; }
+
+/* Definições -> Não incomodar (core/notice_gate.py). */
+.quiet-now { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); min-width: 0; }
+.quiet-now > span { min-width: 0; flex: 1 1 220px; }
+.quiet-history { margin-top: var(--sp-3); font-size: var(--fs-sm); }
+.quiet-history summary { cursor: pointer; color: var(--text-secondary); }
+.quiet-history ul { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: 4px; }
+.quiet-history li { overflow-wrap: anywhere; }

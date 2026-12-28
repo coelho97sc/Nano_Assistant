@@ -351,7 +351,7 @@ export function PermissionsPage({
       {pending.length === 0 ? (
         <EmptyState
           title={t("Nada à espera de decisão")}
-          hint={t("Quando o NANO precisar de sair do que pode fazer sozinho, o pedido aparece aqui com o alvo e o scope exactos.")}
+          hint={t("Quando o NANO precisar de sair do que pode fazer sozinho, o pedido aparece aqui com o alvo e o scope exatos.")}
         />
       ) : (
         <div className="stack">
@@ -493,7 +493,7 @@ export function IntegrationsPage({
       {/* A read-only summary. Everything that CHANGES a provider - mode,
           key, models - lives in Definicoes -> IA, so there is exactly one
           place to configure one. */}
-      <h2 className="page-title">{t("Provedores de IA")}</h2>
+      <h2 className="page-title">{t("Serviços de IA")}</h2>
       <div className="grid-auto">
         {providers ? (
           <>
@@ -520,7 +520,7 @@ export function IntegrationsPage({
               <Button size="sm" block style={{ marginTop: 10 }} onClick={onOpenSettings}>{t("Configurar")}</Button>
             </div>
           </>
-        ) : <EmptyState title={t("Sem informação de provedores")} />}
+        ) : <EmptyState title={t("Sem informação dos serviços de IA")} />}
       </div>
 
       <h2 className="page-title">{t("Capacidades externas")}</h2>
@@ -532,8 +532,10 @@ export function IntegrationsPage({
         </div>
         <div className="tile">
           <div className="tile__label">{t("Visão")}</div>
-          <StatusIndicator state={readiness?.vision.state} />
-          <p className="dim" style={{ fontSize: 11, marginTop: 8 }}>{t("Ainda não implementado nesta versão.")}</p>
+          <p className="dim" style={{ fontSize: 11, marginTop: 8 }}>{t("Lê as imagens que anexas e as fotografias do telemóvel. Precisa de um serviço de IA com visão ou de um modelo de visão no Ollama.")}</p>
+          <p className="dim" style={{ fontSize: 11, marginTop: 8 }}>{readiness?.vision.screenEnabled
+            ? t("Ver o ecrã está ligado e pede sempre confirmação.")
+            : t("Ver o ecrã está desligado. Liga-se em Definições → Privacidade.")}</p>
         </div>
       </div>
     </div>
@@ -654,8 +656,9 @@ function PcStatusSection({ snapshot, loading, onRefresh }: {
 
 export function StatusPage({
   readiness, providers, commandCenter, pcSnapshot, pcLoading, onRefreshPc,
-  loading, onToggleEmergencyStop, onOpenTask, onCancelTask, onNavigate,
+  loading, onToggleEmergencyStop, onOpenTask, onCancelTask, onNavigate, advancedMode,
 }: {
+  advancedMode: boolean;
   readiness: ReadinessPayload | null;
   providers: ProviderPayload | null;
   commandCenter: CommandCenterPayload | null;
@@ -688,7 +691,7 @@ export function StatusPage({
       <h2 className="page-title">{t("Agora")}</h2>
       <ContextPanels
         readiness={readiness} providers={providers}
-        commandCenter={commandCenter} loading={loading}
+        commandCenter={commandCenter} loading={loading} advancedMode={advancedMode}
         onOpenTask={onOpenTask} onCancelTask={onCancelTask} onNavigate={onNavigate}
       />
 

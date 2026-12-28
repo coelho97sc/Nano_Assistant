@@ -38,6 +38,7 @@ const TTL = Object.freeze({
   alert: 7000,
   download: 6000,
   chatDone: 1300,
+  chatQuestion: 6000,
   volume: 1800,
   track: 5000,
   // Play / pause pressed (on the keyboard, in Spotify, or by NANO): the
@@ -96,6 +97,11 @@ function fromChatActivity(payload) {
     case 'done':
       return { view: { state: 'done', size: 'compact', tone: 'success', icon: 'check',
         label: 'Pronto', detail: '' }, ttl: TTL.chatDone };
+    case 'question':
+      // An ambiguous target: NANO is waiting for the person to choose, in the
+      // window (a click on the island opens it). Nothing is done yet.
+      return { view: { state: 'quiet', size: 'compact', tone: 'neutral', icon: 'mark',
+        label: 'Qual delas?', detail: '' }, ttl: TTL.chatQuestion };
     case 'error':
       return { view: { state: 'error', size: 'compact', tone: 'danger', icon: 'alert',
         label: 'Não consegui responder', detail: '' }, ttl: TTL.chatError };
@@ -105,32 +111,16 @@ function fromChatActivity(payload) {
 }
 
 /**
- * What a tool step is called on the island. The chat window shows the raw
- * tool name in its tool card; the island has one line, so the common tools get
- * a sentence and the rest a readable name ("web navigate extract").
+ * What a tool step is called on the island: the same table the chat uses
+ * (tool-labels.json: Portuguese infinitive, English imperative, English -ing).
+ * A tool that is not in it gets a readable name ("web navigate extract").
  */
-const TOOL_LABELS = Object.freeze({
-  web_search: 'A pesquisar na web…',
-  deep_research: 'A investigar a fundo…',
-  web_navigate_extract: 'A ler uma página…',
-  web_extract_prices: 'A comparar preços…',
-  web_interact: 'A usar uma página…',
-  web_screenshot: 'A capturar uma página…',
-  set_reminder: 'A criar um lembrete…',
-  list_reminders: 'A ver os lembretes…',
-  cancel_reminder: 'A cancelar um lembrete…',
-  calendar_add_event: 'A marcar na agenda…',
-  calendar_list_events: 'A ver a agenda…',
-  calendar_delete_event: 'A mudar a agenda…',
-  remember_fact: 'A guardar na memória…',
-  list_facts: 'A ver a memória…',
-  forget_fact: 'A esquecer…',
-  memory_search_history: 'A procurar na memória…',
-  rag_search: 'A procurar nos documentos…',
-  system_stats: 'A ver o estado do PC…',
-  organize_downloads: 'A arrumar as transferências…',
-  task_plan: 'A executar um plano…',
-});
+const NAMES = require('./tool-labels.json');
+
+const running = ([pt]) => `A ${pt.charAt(0).toLowerCase()}${pt.slice(1)}…`;
+
+const TOOL_LABELS = Object.freeze(Object.fromEntries(
+  Object.entries(NAMES).map(([tool, entry]) => [tool, running(entry)])));
 
 function toolLabel(name) {
   return Object.prototype.hasOwnProperty.call(TOOL_LABELS, name) ? TOOL_LABELS[name] : null;
@@ -177,6 +167,10 @@ const NOTICE_KIND = Object.freeze({
   disk: { icon: 'disk', tone: 'warning', state: 'alert', ttl: TTL.alert },
   network: { icon: 'wifi', tone: 'info', state: 'alert', ttl: TTL.alert },
   download: { icon: 'download', tone: 'success', state: 'download', ttl: TTL.download },
+  memory: { icon: 'alert', tone: 'warning', state: 'alert', ttl: TTL.alert },
+  battery_full: { icon: 'battery', tone: 'success', state: 'alert', ttl: TTL.alert },
+  event: { icon: 'bell', tone: 'accent', state: 'notice', ttl: TTL.reminder },
+  routine: { icon: 'bell', tone: 'accent', state: 'notice', ttl: TTL.reminder },
 });
 
 /**
@@ -305,6 +299,18 @@ function fromVolume(payload) {
 /** The only media commands the island can send, and to the backend only. */
 const MEDIA_ACTIONS = Object.freeze(['play_pause', 'next', 'previous']);
 
+/**
+ * Nubi's face for each state, while she is on (Settings). A state that is not
+ * here keeps its own icon: above all the open microphone, which is a privacy
+ * sign and must look the same for everybody, and an approval's shield. The
+ * label always says the state in words as well (see island.test.js).
+ */
+const FACES = Object.freeze({
+  idle: 'calm', quiet: 'calm', busy: 'calm',
+  transcribing: 'thinking', processing: 'thinking', thinking: 'thinking',
+  speaking: 'speaking', done: 'done', error: 'error',
+});
+
 /** Voice views (lib/overlay-state.js) dressed for the island. */
 const VOICE_STYLE = Object.freeze({
   activated: { size: 'compact', tone: 'info', icon: 'mic', clock: true },
@@ -322,12 +328,15 @@ function fromVoiceView(view) {
   if (!view || !view.visible) return null;
   const style = VOICE_STYLE[view.state] || VOICE_STYLE.processing;
   const detail = typeof view.detail === 'string' ? view.detail : '';
+  const question = view.label === 'Qual delas?';
   return {
     view: {
       state: view.state, size: detail ? 'wide' : style.size, tone: style.tone, icon: style.icon,
       label: view.label || '', detail, clock: Boolean(style.clock),
       // Only the clarification list is data; the other details are fixed text.
-      detailIsData: view.label === 'Qual delas?',
+      detailIsData: question,
+      // NANO is asking which one: nothing is done yet, so nothing to smile at.
+      face: question ? 'calm' : undefined,
     },
     ttl: view.hideAfterMs > 0 ? view.hideAfterMs : 0,
   };
@@ -455,41 +464,21 @@ const EN = Object.freeze({
   'Em pausa': 'Paused',
   'Volume': 'Volume',
   'Sem som': 'Muted',
-  'A pesquisar na web…': 'Searching the web…',
-  'A investigar a fundo…': 'Researching in depth…',
-  'A ler uma página…': 'Reading a page…',
-  'A comparar preços…': 'Comparing prices…',
-  'A usar uma página…': 'Using a page…',
-  'A capturar uma página…': 'Capturing a page…',
-  'A criar um lembrete…': 'Setting a reminder…',
-  'A ver os lembretes…': 'Checking reminders…',
-  'A cancelar um lembrete…': 'Cancelling a reminder…',
-  'A marcar na agenda…': 'Adding to the calendar…',
-  'A ver a agenda…': 'Checking the calendar…',
-  'A mudar a agenda…': 'Changing the calendar…',
-  'A guardar na memória…': 'Saving to memory…',
-  'A ver a memória…': 'Checking memory…',
-  'A esquecer…': 'Forgetting…',
-  'A procurar na memória…': 'Searching memory…',
-  'A procurar nos documentos…': 'Searching documents…',
-  'A ver o estado do PC…': 'Checking the PC…',
-  'A arrumar as transferências…': 'Tidying downloads…',
-  'A executar um plano…': 'Running a plan…',
+  ...Object.fromEntries(Object.values(NAMES).map((entry) => [running(entry), `${entry[2]}…`])),
   // Voice (lib/overlay-state.js)
   'A ouvir…': 'Listening…',
   'A transcrever…': 'Transcribing…',
-  'A processar…': 'Thinking…',
   'A falar…': 'Speaking…',
   'Qual delas?': 'Which one?',
   'Sem comando': 'No command',
-  'O Nano ainda está a arrancar': 'NANO is still starting',
+  'O NANO ainda está a arrancar': 'NANO is still starting',
   'A voz está desligada': 'Voice is off',
   'Microfone ocupado': 'Microphone busy',
   'Sem acesso ao microfone': 'No microphone access',
   'Não ouvi nada': "I didn't hear anything",
   'Sem áudio do microfone': 'No audio from the microphone',
   'Não percebi': "I didn't catch that",
-  'O Nano já está ocupado': 'NANO is already busy',
+  'O NANO já está ocupado': 'NANO is already busy',
   'turno de {0}': '{0} turn',
 });
 
@@ -527,6 +516,7 @@ function translate(view, language) {
     size: view.size,
     tone: view.tone,
     icon: view.icon,
+    face: view.face || (Object.prototype.hasOwnProperty.call(FACES, view.state) ? FACES[view.state] : ''),
     label: line(label, 80),
     detail: line(detail, 160),
     hint: view.hint ? say(view.hint, lang) : '',
@@ -546,7 +536,7 @@ function languageOf(tag) {
 }
 
 module.exports = {
-  EN, IDLE, LAYERS, MEDIA_ACTIONS, PEEK_ZONE, TOOL_LABELS, TTL,
+  EN, FACES, IDLE, LAYERS, MEDIA_ACTIONS, PEEK_ZONE, TOOL_LABELS, TTL,
   IslandStack, fromApproval, fromChatActivity, fromMedia, fromNotice, fromReminder,
   fromVoiceView, fromVolume, humaniseTool, inPeekZone, languageOf, mediaBlip, say, trackCard,
   translate,

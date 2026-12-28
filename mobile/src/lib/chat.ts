@@ -69,6 +69,9 @@ export function useChat(link: NanoLink, hooks: ChatHooks) {
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const hooksRef = useRef(hooks);
+  /** What an unsent message really was (its text and photo), by its bubble id:
+   *  the bubble shows "📷 …", and a retry must send the photo again too. */
+  const unsentRef = useRef(new Map<string, { text: string; photo?: Photo | null }>());
   hooksRef.current = hooks;
 
   const showHistory = useCallback((rows: HistoryRow[], active: string | null) => {
@@ -182,13 +185,15 @@ export function useChat(link: NanoLink, hooks: ChatHooks) {
         if (b !== "phone") void loadHistory();
         break;
       case "on_proactive_notice": {
-        const notice = (a ?? {}) as { title?: string; text?: string };
+        const notice = (a ?? {}) as { title?: string; text?: string; silent?: boolean };
         const text = String(notice.text ?? "").trim();
         if (!text) break;
         const title = String(notice.title ?? "").trim();
         setMessages((prev) => [...prev, { id: `notice:${randomId()}`, role: "assistant", notice: true,
           content: title ? `**${title}**\n\n${text}` : text }]);
-        hooksRef.current.onNotice?.(title || "NANO", text);
+        // Quiet hours, a game in full screen or a small suggestion: shown in
+        // the chat, without buzzing the phone (core/notice_gate.py).
+        if (!notice.silent) hooksRef.current.onNotice?.(title || "NANO", text);
         break;
       }
       case "on_reminder_due": {
@@ -221,6 +226,7 @@ export function useChat(link: NanoLink, hooks: ChatHooks) {
       // The PC got it on another address; the answer arrives on the feed.
       if (code === "already_sent") return true;
       setBusy(false);
+      unsentRef.current.set(userId(msgId), { text: clean, photo });
       setMessages((prev) => prev.map((m) => m.id === msgId ? {
         ...m, streaming: false, error: true,
         content: code === "unreachable" ? t("Não consegui chegar ao teu PC. A mensagem não foi enviada.")
@@ -235,10 +241,12 @@ export function useChat(link: NanoLink, hooks: ChatHooks) {
     const index = messages.map((m) => m.role).lastIndexOf("user");
     if (index < 0) return;
     if (messages[index].unsent) {
-      // Nothing of it is stored on the PC: send it as a new message.
-      const text = messages[index].content;
+      // Nothing of it is stored on the PC: send it as a new message, with
+      // its photo (the bubble's "📷 " was only how it was shown).
+      const original = unsentRef.current.get(messages[index].id);
+      unsentRef.current.delete(messages[index].id);
       setMessages(messages.slice(0, index));
-      await send(text);
+      await send(original?.text ?? messages[index].content, original?.photo ?? null);
       return;
     }
     const before = messages;

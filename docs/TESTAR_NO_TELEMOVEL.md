@@ -16,8 +16,8 @@ telemóvel Android 7 ou mais recente, e os dois no **mesmo Wi-Fi**.
 ## Parte 1: preparar o PC (só da primeira vez)
 
 1. **Atualiza o NANO no PC** para a Beta 4 (0.4.0-beta.1 ou mais recente). O
-   mais simples é o instalador `Nano-Setup-0.4.0-beta.3-x64.exe` da
-   [página da versão](https://github.com/coelho26101009-source/Nano_Assistant/releases/tag/v0.4.0-beta.3),
+   mais simples é o instalador `Nano-Setup-0.4.0-beta.4-x64.exe` da
+   [página da versão](https://github.com/coelho97sc/Nano_Assistant/releases/tag/v0.4.0-beta.4),
    que já traz tudo o que é preciso (salta o passo 2). Se usas o código-fonte,
    descarrega outra vez o ZIP do `main` ou faz `git pull`.
 2. **Só com o código-fonte: instala as duas bibliotecas novas** (cifra e código
@@ -39,10 +39,10 @@ telemóvel Android 7 ou mais recente, e os dois no **mesmo Wi-Fi**.
 ## Parte 2: instalar a app no telemóvel
 
 1. No telemóvel, abre este endereço no Chrome:
-   <https://github.com/coelho26101009-source/Nano_Assistant/releases/tag/v0.4.0-beta.3>
-2. Em **Assets**, toca em **NANO-Android-0.4.0-beta.3.apk** para descarregar.
+   <https://github.com/coelho97sc/Nano_Assistant/releases/tag/v0.4.0-beta.4>
+2. Em **Assets**, toca em **NANO-Android-0.4.0-beta.4.apk** para descarregar.
    (Quem quiser a versão de teste mais recente, feita a cada alteração, encontra-a
-   em <https://github.com/coelho26101009-source/Nano_Assistant/releases/tag/android-test>.)
+   em <https://github.com/coelho97sc/Nano_Assistant/releases/tag/android-test>.)
 3. Abre o ficheiro descarregado. O Android vai dizer que não permite instalar
    apps desta origem: toca em **Definições**, liga **Permitir desta origem**
    e volta atrás. Toca em **Instalar**.
@@ -64,7 +64,12 @@ telemóvel Android 7 ou mais recente, e os dois no **mesmo Wi-Fi**.
 
 > Se o telemóvel disser que **a app tem de ser atualizada**, instala a versão
 > de teste mais recente: um NANO atualizado no PC já não liga telemóveis com a
-> app antiga (os que já estavam ligados continuam a funcionar).
+> app antiga (os que já estavam ligados continuam a funcionar). Desde
+> 2026-11-25 o emparelhamento usa o protocolo 3: o telemóvel compromete-se com
+> a sua chave antes de o PC escolher um número à sorte, e o código depende dos
+> dois. Para experimentar: liga um telemóvel **novo** com a app de teste mais
+> recente (tem de funcionar como acima) e confirma que um telemóvel com a app
+> antiga recebe "atualiza a app" em vez de um código.
 
 ## O que experimentar
 
@@ -76,6 +81,10 @@ telemóvel Android 7 ou mais recente, e os dois no **mesmo Wi-Fi**.
 - **Autorizações:** pede algo que precise de autorização no PC (por exemplo
   "abre o bloco de notas"). O pedido aparece no telemóvel **e** no PC; quem
   responder primeiro decide.
+- **Endereço completo no cartão:** no PC, numa conversa nova, pede
+  "lê esta página: https://pt.wikipedia.org/wiki/Porto". Depois, no telemóvel,
+  pede "abre o YouTube no PC". Aparece **ABRIR UM ENDEREÇO QUE NÃO VEIO DE TI**
+  com o endereço inteiro, sem cortes. Recusa uma vez e autoriza na segunda.
 - **Lembretes:** "lembra-me daqui a 2 minutos de beber água". Bloqueia o
   telemóvel: a notificação deve tocar mesmo sem a app aberta. Na primeira vez
   o Android pede para permitir notificações: diz que sim.

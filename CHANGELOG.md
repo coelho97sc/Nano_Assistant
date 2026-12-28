@@ -20,6 +20,332 @@ versioning policy.
 
 ## [Unreleased]
 
+### Docs — security and quality pages match the project (2026-12-28)
+- README: the checks CI really runs and which ones the `main` branch requires,
+  what outside content can and cannot do, and Electron 45.
+- SECURITY.md: the installer is published and not code-signed; it used to say
+  that nothing was packaged.
+
+### Security — the keyboard asks first (2026-12-28)
+- **Pasting and cutting always ask**, also as a step of a plan. The card names
+  the shortcut and the window, by program and title, and says that whatever is
+  on the clipboard will be pasted. NANO does not read the clipboard to show it.
+- **Other keys and shortcuts ask once a conversation holds outside content** (a
+  page, a file, a document): one yes for one key. Without outside content,
+  arrows, Enter and the other shortcuts run without a card.
+- **A yes to a plan does not cover its keys**, and no answer means no.
+- The cards for Delete and Backspace also say which key it is and which window
+  it goes to.
+- Tests: `tests/test_external_caution.py`, `tests/test_pc_control_v2.py`.
+
+### Fixed — action cards tell the truth, one calm error (2026-12-28)
+- **A card no longer shows a tick over an action that did not happen.** Every
+  card turned into "✓" when the answer ended. `on_stream_end` now carries one
+  fixed word per action (`actions: [{name, ending}]`, from
+  `core/response_meta.ACTION_ENDINGS`), never an argument, a path or an error.
+  The card says it with an icon and words: "Concluída", "Falhou", "Recusada"
+  (you said no), "Bloqueada por segurança" (NANO's own rules), "Cancelada"
+  (nobody answered, or the emergency stop) or "Faltou escolher" (NANO asked
+  which one).
+- **An ending nobody reported is not success.** It reads "Sem confirmação do
+  resultado".
+- **An action that ran twice with different endings shows both.**
+- **Cards stay on their own turn.** A reminder arriving half way through an
+  answer used to take the next card, which then never ended. The steps of a plan
+  are a line of text while they run, no longer cards of their own.
+- **An error is a quiet card inside the conversation**, not a red band across
+  the window, with one button: "Tentar de novo", "Configurar IA" when no AI
+  service can answer, or "Recarregar" when the engine is gone. What had already
+  been written stays above it, and internal codes are no longer shown.
+- **The rate limit says its wait once**, as a live countdown.
+
+### Changed — first fixes from the visual audit (2026-12-23)
+- **Dark by default on the PC.** Also for an older install that never chose a
+  theme. "Claro" and "Como o Windows", once chosen, are kept.
+- **Actions in plain words.** The chat, the side panel and the island take each
+  action's name from one table (`electron/lib/tool-labels.json`), in Portuguese
+  and English. The line under the answer no longer repeats what the card says.
+- **One error, once.** No toast on top of an answer that already shows the
+  failure; it still appears when that answer is out of sight.
+- **"Definições" is never cut** in the sidebar. The version number moved from
+  beside it to the "?" button's tooltip (and stays in Definições → Sobre).
+- **Tasks and Agents only in Modo avançado.**
+- **Wrong or uneven words:** the wake-word test says "Reconheci" instead of
+  "MATCH"; the components page no longer says vision "is not implemented";
+  "serviço de IA" ("AI service") everywhere instead of "provedor"/"fornecedor";
+  "ação"/"exato"; the brand is always "NANO".
+
+### Changed — a new Nubi, one drawing everywhere (2026-12-23)
+- **One drawing.** The app and the island each had their own Nubi and they had
+  drifted apart. There is now one, `electron/overlay/nubi.js`: the island loads
+  it as a script and `frontend/components/Nubi.tsx` turns it into React. She has
+  a large dome with low puffs, blue folds like the N's material, larger eyes set
+  higher, and no cheeks or tongue.
+- **Two versions.** Large (home, voice mode) has soft volume. Small (chat and
+  island, 20 to 28 px) keeps only the big shapes and the eyes, placed on whole
+  screen pixels at 100, 125 and 150%.
+- **Six faces:** calm, listening, thinking, speaking, done and problem. She used
+  to smile in a failed answer; now a problem has its own face with an amber mark
+  and never a smile. On the island, "done" and "error" show her instead of a
+  plain icon. The microphone, tools and approvals keep their icons.
+- **The N and Nubi are the same size** in the same square
+  (`frontend/components/NanoFace.tsx`). The N was a third smaller, and the home
+  screen moved when the mascot was switched.
+- **"Reduzir animações" reaches the island** (`backend_started.reduceMotion` and
+  the `ui_motion` event). Before, only Windows' own setting did. Small, she never
+  moves; large and at rest she blinks once every nine seconds.
+- **"Pronto" is only said when there was an answer.** With no internet, no key or
+  a spent quota, NANO explains it in an ordinary reply, and the island read that
+  as a finished job. It now says "Não consegui responder", also after a spoken
+  turn, an empty reply or the step limit (`response_meta.went_unanswered`). A
+  turn that broke used to flash "Pronto" over its own error too, and a typed
+  request that needs a choice now says "Qual delas?".
+- On the light theme she has a visible outline.
+- The voice state "A processar" is now "A pensar" everywhere: the app and the
+  island used two names for the same moment.
+- Voice mode opened while a typed answer is on its way says "A pensar…" instead
+  of "A voz não está pronta".
+- Tests: `electron/test/nubi.test.js`, `electron/test/mascot.test.js`,
+  `tests/test_nubi.py` (which drives the app and the island in Chromium),
+  `tests/test_unanswered_turns.py`.
+
+### Security — addresses, LOCAL voice and PDFs (2026-12-23)
+- **Addresses after outside content.** Opening or reading an address never
+  asked, so a page saying "open https://…?d=<your data>" was enough to carry
+  data out. Once a conversation holds content from outside, an address runs on
+  its own only when it is exactly one the person wrote or a search or deep
+  research returned. Any other waits for a yes on a card with the whole address,
+  for that one call. It covers opening, reading and price pages, webhooks, and
+  addresses inside a plan or a routine being saved; approving a plan does not
+  approve its addresses. Addresses too long to read on a card are refused.
+- **The caution stays.** "This holds outside content" was looked up in the
+  current turn only. It now belongs to the conversation, is saved with it and
+  survives other messages, a switch and a restart. Attachments, excerpts of
+  indexed documents (now fenced too), the clipboard, other people's calendar
+  events and NANO's answers recalled from another marked conversation also
+  count. Reminders, routines and plans use the same mark. Conversations from
+  before this change are treated as marked; a new one starts clean.
+- **LOCAL mode never uses an online voice.** Without the offline voice, or when
+  it failed, the text read aloud went to Microsoft. Now only the offline and the
+  Windows voices speak in LOCAL, whatever engine is chosen, also in "Ouvir" and
+  when the mode changes half way through a reply. The first-run guide, the
+  Privacy page and the documents say exactly this.
+- **pypdf 7.4.2** (was 6.x): CVE-2026-150312 and CVE-2026-150311 are fixed in
+  7.2.0, and 7.3.1 to 7.4.2 add more limits against files built to exhaust
+  memory. Newer than the lock's seven-day rule, so it is a stated exception in
+  `scripts/lock_python_deps.py`.
+- **Indexing a PDF has limits**, the same as attaching one: 15 MB and 60 pages,
+  plus 400 000 characters. It says when only the first pages were read, and why
+  a protected, damaged or scanned file could not be. The page count it reported
+  was wrong. The unlimited `pdfplumber` fallback is gone.
+- Tests: `tests/test_external_caution.py`, `tests/test_pdf_limits.py`,
+  `tests/test_speech_engines.py`.
+
+### Fixed — seeing works again when a provider retires its models (2026-12-23)
+- **Root cause:** `core/vision.py` named its cloud models in the code. Groq
+  switched both of its two off (Llama 4 Maverick on 2026-03-09, Llama 4 Scout
+  on 2026-07-17) and Google switched Gemini 2.0 Flash off (2026-06-01). A
+  person with only a Groq key could not use "look at the screen with AI", phone
+  camera photos or attached images, and was told to "try again in a moment".
+- Vision models are now chosen from **the account's own model list**, as chat
+  does. Mistral says which models read images; Groq and Google do not, so name
+  patterns choose only among the models the account lists. Lists are kept for
+  15 minutes.
+- A model that is gone, or that takes no images, is set aside until NANO closes
+  (per key), the real cause goes to the log, and the next model or provider
+  allowed by AUTO/CLOUD/LOCAL is asked. In LOCAL no cloud is contacted, not
+  even for its list.
+- **Honest messages** in English and Portuguese: no vision model, no internet,
+  key refused, request refused and temporary error each have their own. "Try
+  again in a moment" is only said when trying again can help.
+- The approval card for the screen names who receives the picture ("Groq. If it
+  fails: Google."), and the phone's camera card names every cloud the photo may
+  reach. Before, AUTO could send the photo to a second one the card did not name.
+- A provider that stalls no longer uses up the whole wait: 40 s per cloud, 90 s
+  per picture. Models that think first have room left for the answer.
+- Tests in `tests/test_vision.py` (one over real sockets) and
+  `tests/test_phone_camera.py`. No real key was used.
+
+### Added — Nubi, the mascot (2026-11-26)
+- **Nubi**, a small white-and-blue cloud with a face, chosen by Simão from
+  three proposals. She replaces the N mark on the island (resting pill and the
+  pill's lead), as NANO's avatar in the chat, on the empty chat's greeting and,
+  large, in voice mode (`frontend/components/Nubi.tsx`). Her face follows real
+  states only: listening, thinking while an answer is pending or NANO
+  processes, happy while NANO speaks. While the microphone is open the island
+  keeps the microphone icon, so that privacy sign is never hidden.
+- One switch turns her off everywhere: **Definições → Geral → Modo desktop →
+  Mascote (Nubi)**. It is kept in `desktop-state.json` (`mascot`, on by
+  default) and reached through a new boolean-only channel `nano:set-mascot`
+  (preload `setMascot`), added to both IPC allow-lists in the security tests.
+- Tests: `electron/test/mascot.test.js` (the switch, persistence, the island
+  page) and three new steps in `chat-drive.js` (greeting, thinking avatar,
+  calm avatar), all failing before the change.
+
+### Added — a calm "butler" English voice (2026-11-26)
+- **"George · Butler (UK)"** is the new default English offline voice
+  (`core/voice_style.py`): Kokoro George, a little slower, with an equaliser
+  (less boom, more body, a little presence) and a faint room. It is the
+  closest of 28 free offline voices to the film-butler sample the owner liked
+  (speaker similarity 0.47 → 0.53), with every word still understood. Nothing
+  is cloned from an actor. Plain "George (UK)" is still in the list.
+
+## [0.4.0-beta.4] - 2026-11-25
+
+The third update to "Beta 4". The release notes are in
+[docs/RELEASE_NOTES_0.4.0-beta.4.md](docs/RELEASE_NOTES_0.4.0-beta.4.md).
+
+### Changed — the GitHub account has a new name (2026-11-25)
+- The account is now `coelho97sc`. The desktop app, the phone app and its Java
+  updater trust update downloads under **both** names (`REPO_PATHS` in
+  `electron/lib/update-feed.js`, `mobile/src/lib/updates.ts`,
+  `NanoUpdaterPlugin.java`; a test compares the three) and read their feed from
+  the new name. The release workflows still sign old-name URLs on purpose:
+  NANO 0.4.0-beta.3 and older accept only the old name (GitHub redirects it),
+  and a test holds that until those installs are gone.
+
+### Improved — follow-ups from the total review (2026-11-25)
+- **"Limpa a cache do Windows"** only deletes files that have not changed for
+  24 hours (the newest of modified, created and, on Windows, born time), skips
+  links and files in use, and reports what it deleted, what was too recent and
+  what was locked.
+- **The coding helper may not drop scripts outside the project**: writing a
+  file that runs on open (`.bat`, `.ps1`, `.vbs`, `.lnk`, `.py`, `.exe`, …)
+  outside the workspace is refused before anybody is asked; plain text outside
+  still works with approval, and scripts inside the project still work.
+- **Pinned addresses for every web read** (`core/safe_http.py`): web search,
+  "lê esta página", deep research, the smart-life plugin and the weather now
+  look a name up once, at connect time, refuse it when any address is private,
+  and connect to the address they checked. A site can no longer pass the check
+  with a public address and then hand over the router's (DNS rebinding). The
+  headless browser checks every request and WebSocket a page opens and blocks
+  service workers; Chromium still does its own lookup there, so for that one
+  the window is narrowed, not closed. Pinning is off when a system proxy is
+  set (the proxy does the lookup), as before.
+- **"Limpa a cache"** tells files in use apart from files it has no permission
+  to delete.
+- **Pairing a phone** survives a lost answer: the phone asks again with the
+  same key on every route instead of failing and needing a new QR.
+- **Phone pairing, protocol 3**: the phone commits to its key before the PC
+  answers with a random number of its own, and the 6-digit code depends on
+  both. An attacker on the same Wi-Fi can no longer try keys until one gives
+  the same code. Phones on the older app are told to update.
+- **Which provider answered**: an answer that came from another provider than
+  the one you picked (AUTO fallback) says so under the answer, for example
+  "Groq: limite atingido. Respondeu Mistral."
+- **A fast local model for short answers** (Definições → IA → "Modelo rápido
+  para respostas curtas", e.g. `qwen3:1.7b`): greetings and short questions use it; tools,
+  long work and the middle of a tool turn keep the main model.
+- **CI** runs the Electron tests and the Chromium interface harness on Windows
+  too, not only on Linux.
+- **Process**: `CLAUDE.md` and `CONTRIBUTING.md` require a failing test first,
+  a second review of the whole diff and the touched suites before `main`.
+  The phone link's backend moved from `core/main.py` to `core/main_phone.py`.
+- **Legal and documentation review**: the weather line on screen credits its
+  source ("Dados: Open-Meteo.com.", as the CC BY 4.0 licence asks; not
+  spoken). `PRIVACY.md` covers the phone app (Android's speech recognition is
+  usually Google's), every download you start, that the relay stores nothing,
+  and where to ask about your data. `README.md` says each AI key follows its
+  provider's own rules (Groq and the Gemini API ask for 18+).
+  `THIRD_PARTY_NOTICES.md` has the current versions and the phone app. Links
+  follow the GitHub account's new name (`coelho97sc`), except the update
+  feed's trusted path, which stays as it is until the owner decides.
+
+### Fixed — total review (2026-11-25)
+- **Notices**: a bare "sim" no longer answers an offer from an older
+  conversation; held notices respect "Não me avises disto" and the level
+  chosen after they were held; the hourly limit holds notices instead of
+  dropping them; an offer is never folded into a summary where its button and
+  "sim" would not work; "uma hora e meia" is understood as a silence; the
+  break reminder restarts after a real pause; "battery charged" only after
+  charging was seen.
+- **Plans and routines**: one approval covers one step (with its exact
+  arguments), not every later call of the same tool; a step that failed is
+  not reported as done; saving a routine again keeps its time, days, window
+  and phrases; a routine name can no longer shadow another routine's phrase;
+  "parado" and "não feito" are shown for stopped and skipped steps.
+- **Voice**: a sentence being made when you press stop is no longer played
+  afterwards, and its audio file is deleted; the "Fontes" list is never read
+  out loud.
+- **Memory M3**: an edited or forgotten recap is not overwritten by a
+  background refresh; "forget all" also covers conversations that had no
+  recap yet; the history tool skips forgotten conversations.
+- **Phone**: a photo taken "only on this PC" is described only by the local
+  model; a message that failed to send keeps its text and photo for "tentar
+  outra vez"; an old relay connection closing late no longer fails the new
+  one's requests.
+- **Away-from-home relay**: the path is read one exact way; phones always
+  reach the newest PC connection; the PC backs off instead of reconnecting in
+  a loop when another copy of NANO takes over.
+- **Research**: a slow search engine no longer holds the whole research;
+  pages on CGNAT/Tailscale addresses (100.64.0.0/10) are refused like other
+  private addresses.
+- **Updates**: a failed install is reported once, not at every start.
+- **Security**: network and device paths (`\\host\share`, `\\?\`, in any mix of
+  `/` and `\`, also inside `%VAR%`) are refused before Windows touches them;
+  writing or deleting a protected file (keys, NANO's databases, the
+  permission store) is blocked instead of asked; a full path in `file_path`
+  goes through the central checks; `~/` means your home folder; more file
+  types that run or install on open are refused (`.ahk`, `.au3`, `.msu`,
+  `.appinstaller`, `.ppkg`, `.theme`, `.search-ms`, disk images); the
+  emergency stop wins over a "yes" given after it; a blocked action is never
+  asked; full supervision asks before anything that changes the PC; "*" is
+  not accepted as the target of a destructive action; a tool that timed out
+  while waiting never runs later; Start Menu shortcuts to PowerShell, the
+  PowerShell ISE or the Command Prompt are not opened; an unreadable key
+  store is kept aside instead of being overwritten with one key; the plugin
+  viewer only reads plugins; the audit log is bounded.
+- **"Esquece que…"** and **"limpa a cache do Windows"** now ask for approval;
+  before, the policy blocked them every time.
+
+### Added — NANO speaks first, without being annoying (2026-11-24)
+- **The anti-annoyance filter** (`core/notice_gate.py`). Everything NANO says by
+  itself passes one gate: a level (Desligado / Essencial / Equilibrado / Tudo),
+  kinds you turned off ("Não me avises disto" under each notice), repeats,
+  silence on request ("Ei Nano, não me incomodes durante uma hora", "fica
+  calado até amanhã", "podes voltar a falar"), quiet hours (23:00-07:30 by
+  default), games/films/presentations in full screen (as Windows reports
+  them), being away from the PC (10 minutes without keyboard or mouse), and
+  hourly/daily limits. What is held comes back as one short summary when you
+  are back ("Bem-vindo de volta. Enquanto estavas fora: …"). Definições →
+  Geral → **Não incomodar** shows the silence, the kinds you turned off and
+  what happened to the last notices.
+- **NANO says notices out loud** in its own voice (the briefing, an event about
+  to start, a critical alert), never in quiet hours, over a game or over a
+  voice conversation. Choice in Definições → Geral.
+- **Morning briefing**: the weather from Open-Meteo (free, no key; only with a
+  city typed in), with "leva guarda-chuva" when rain is likely; a short spoken
+  version; and it waits until you are at the PC instead of talking to an empty
+  room at 08:00.
+- **New PC alerts**: memory almost full (names the app using most and offers
+  to close it; closing still asks), battery charged, restart after a week on.
+- **Suggestions by context** (`core/suggestions.py`): your habits ("costumas
+  ativar o Modo estudo por esta hora, queres?"), bedtime after midnight with
+  the first thing on your agenda, optional break reminders.
+- **Routines**: PC → Modos → Rotinas gives a protocol a time and days; NANO asks
+  first (button or "sim" by voice) or runs it by itself. Every step still goes
+  through the normal permissions.
+- Offers can be answered with a plain **"sim"** / "agora não" in the chat or by
+  voice for three minutes, or with the buttons under the notice.
+- Silent notices (quiet hours, full screen, small suggestions) show on the
+  island and in the window without a Windows toast or a phone buzz.
+### Added — NANO's voice: offline natural voice, ElevenLabs, never mute (2026-11-24)
+- **Voice engines** (`core/speech_engines.py`): Microsoft neural (default),
+  a natural **offline voice** that runs on the processor (Piper "dii" for
+  European Portuguese, Kokoro for English, through sherpa-onnx), **ElevenLabs**
+  with your own key, and the Windows voice as the last resort. If one fails,
+  the next one speaks: NANO is never silent offline any more.
+- **Settings → Voz → Voz do NANO**: engine, voice, speed, "Ouvir" (reads a
+  sample and says which engine spoke), one-click "Instalar voz offline" with
+  progress (`core/voice_local_pack.py`: hashed packages, SHA-256-pinned voices,
+  safe extraction).
+- **No gaps between sentences**: the next piece is synthesised while the
+  current one plays.
+- LOCAL mode reads with the offline voice first when it is installed.
+- English default voice is now `en-GB-RyanNeural` (British, calm); installs
+  still on the old `en-US-GuyNeural` default move with it.
+- "NANO" in capitals is no longer spelled out letter by letter.
+
 ---
 
 ## [0.4.0-beta.3] - 2026-11-22

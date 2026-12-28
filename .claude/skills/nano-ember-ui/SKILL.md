@@ -74,6 +74,22 @@ Nothing else: no dashboards, telemetry or cards on the home screen.
 The first-run guide is three short steps (brain, privacy, name). It steps aside
 on its own when a provider already works, and stays reachable from Sobre.
 
+## Nubi, the mascot
+
+- One drawing for the app and the island: `electron/overlay/nubi.js`. Never draw
+  her anywhere else, and in the app always show a face through
+  `components/NanoFace.tsx`, which knows the switch and keeps her and the N the
+  same size in the same square.
+- Six faces, each from a real state: calm, listening, thinking, speaking, done,
+  error. She never smiles at a problem, and the state is always written next to
+  her too.
+- She never replaces the microphone, an approval or a tool's icon on the island.
+- Small (under 40px; use multiples of 4) she is a simpler drawing on whole
+  pixels and never moves. Large, she blinks every nine seconds at rest and moves
+  her mouth while speaking; nothing else, and nothing with reduced motion.
+- After a change run `electron/test/nubi-drive.js` with an output folder and
+  look at the pictures, also with `--force-device-scale-factor=1.25` and `1.5`.
+
 ## Conversation
 
 Chatbot UI's rows: every turn has a header with an avatar and a name, both

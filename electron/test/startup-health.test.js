@@ -91,7 +91,7 @@ test('HTTP readiness requires an actual successful page', async () => {
 });
 
 test('HTTP readiness fails immediately if its backend has died', async () => {
-  await assert.rejects(waitForHttp(1, 1000, { alive: () => false }), /motor do Nano parou/);
+  await assert.rejects(waitForHttp(1, 1000, { alive: () => false }), /motor do NANO parou/);
 });
 
 test('Electron quit is intercepted so the backend gets its shutdown path', async () => {

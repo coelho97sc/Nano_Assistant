@@ -96,7 +96,7 @@ CATEGORIES: tuple[Category, ...] = (
     ),
     Category(
         "memory", "Memória",
-        "O que o Nano guarda sobre ti entre conversas.",
+        "O que o NANO guarda sobre ti entre conversas.",
         exact=frozenset({"remember_fact", "forget_fact"}),
     ),
     Category(

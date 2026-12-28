@@ -128,7 +128,7 @@ def validate_text(value) -> str:
                  if ord(character) < 0x20 and character not in "\n\t\r"]
     if forbidden:
         raise PCControlError("invalid_input",
-                             "O texto contém caracteres de controlo que o Nano não escreve.")
+                             "O texto contém caracteres de controlo que o NANO não escreve.")
     return value
 
 
@@ -137,7 +137,7 @@ def validate_key(name) -> tuple[str, int]:
     if key not in KEY_ALLOWLIST:
         raise PCControlError(
             "invalid_input",
-            f"'{name}' não é uma tecla que o Nano possa carregar.",
+            f"'{name}' não é uma tecla que o NANO possa carregar.",
             allowed=sorted(KEY_ALLOWLIST))
     return key, KEY_ALLOWLIST[key]
 
@@ -147,7 +147,7 @@ def validate_hotkey(name) -> tuple[str, tuple[int, tuple[int, ...], bool, str]]:
     if key not in HOTKEY_ALLOWLIST:
         raise PCControlError(
             "invalid_input",
-            f"'{name}' não é um atalho que o Nano possa usar.",
+            f"'{name}' não é um atalho que o NANO possa usar.",
             allowed=sorted(HOTKEY_ALLOWLIST))
     return key, HOTKEY_ALLOWLIST[key]
 
@@ -180,7 +180,7 @@ def focus_and_verify(hwnd: int) -> dict:
         "focused": False,
         "title": clamp_text(winapi.window_title(hwnd), 200),
         "detail": ("O Windows não deixou trazer essa janela para a frente, "
-                   "por isso o Nano não escreveu nada."),
+                   "por isso o NANO não escreveu nada."),
     }
 
 

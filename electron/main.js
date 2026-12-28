@@ -122,6 +122,8 @@ let islandLastSent = '';
 let islandReady = false;
 /** 'en' or 'pt': the interface language the backend resolved. */
 let islandLanguage = null;
+/** "Reduzir animações", as the backend last said it (applyReduceMotion). */
+let islandReduceMotion = false;
 let frontendReady = false;
 let lastErrorCode = null;
 /** Automatic updates (lib/updater.js). Created once the app is ready. */
@@ -154,7 +156,7 @@ function recordFailure(code) {
 const shortcutState = { accelerator: ACTIVATION_ACCELERATOR, registered: false, error: null };
 
 /** Persisted desktop-shell preferences. Not user data — that lives in DATA_DIR. */
-let shellState = { bounds: null, overlayEnabled: true, islandMode: 'hidden', autoUpdate: true };
+let shellState = { bounds: null, overlayEnabled: true, islandMode: 'hidden', autoUpdate: true, mascot: true };
 
 /**
  * Calling the hidden island with the mouse: push the pointer against the top
@@ -191,22 +193,27 @@ function loadShellState() {
   try {
     const raw = fs.readFileSync(shellStatePath(), 'utf8');
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      shellState = {
-        bounds: parsed.bounds && typeof parsed.bounds === 'object' ? parsed.bounds : null,
-        overlayEnabled: parsed.overlayEnabled !== false,
-        // The island at rest: 'hidden' (the default, also for anyone who had
-        // the old "Modo ambiente" switched on -- Simão asked for the island to
-        // stay out of the way) or 'always'. The old islandAlwaysVisible key is
-        // deliberately not read: it was saved as true for everybody.
-        islandMode: parsed.islandMode === 'always' ? 'always' : 'hidden',
-        // On unless the person switched it off in Settings.
-        autoUpdate: parsed.autoUpdate !== false,
-      };
-    }
+    if (parsed && typeof parsed === 'object') shellState = parseShellState(parsed);
   } catch (_) {
     // No file yet, or it is unreadable. Defaults are correct and safe.
   }
+}
+
+/** desktop-state.json, as read back. Anything unexpected falls to its default. */
+function parseShellState(parsed) {
+  return {
+    bounds: parsed.bounds && typeof parsed.bounds === 'object' ? parsed.bounds : null,
+    overlayEnabled: parsed.overlayEnabled !== false,
+    // The island at rest: 'hidden' (the default, also for anyone who had
+    // the old "Modo ambiente" switched on -- Simão asked for the island to
+    // stay out of the way) or 'always'. The old islandAlwaysVisible key is
+    // deliberately not read: it was saved as true for everybody.
+    islandMode: parsed.islandMode === 'always' ? 'always' : 'hidden',
+    // On unless the person switched it off in Settings.
+    autoUpdate: parsed.autoUpdate !== false,
+    // Nubi, the mascot: on unless the person switched her off in Settings.
+    mascot: parsed.mascot !== false,
+  };
 }
 
 function saveShellState() {
@@ -234,7 +241,7 @@ function findPython() {
   // be on PATH: that is not a self-contained application, and pretending
   // otherwise is how a broken install reaches a user.
   throw new Error(
-    'O runtime Python do Nano não foi encontrado em runtime\\python. ' +
+    'O runtime Python do NANO não foi encontrado em runtime\\python. ' +
     'Esta instalação está incompleta.'
   );
 }
@@ -316,7 +323,7 @@ async function startBackend() {
   frontendReady = false;
   const python = findPython();
   if (!fs.existsSync(MAIN_PY)) {
-    throw new Error(`O core do Nano não foi encontrado em ${MAIN_PY}.`);
+    throw new Error(`O core do NANO não foi encontrado em ${MAIN_PY}.`);
   }
   const port = await getFreePort();
 
@@ -334,9 +341,9 @@ async function startBackend() {
       mainWindow.show();
       dialog.showMessageBox(mainWindow, {
         type: 'error',
-        title: 'Nano — o motor parou',
-        message: 'O motor do Nano terminou inesperadamente.',
-        detail: `Código ${code}. Usa "Reiniciar o Nano" no menu do tabuleiro para o voltar a arrancar.`,
+        title: 'NANO — o motor parou',
+        message: 'O motor do NANO terminou inesperadamente.',
+        detail: `Código ${code}. Usa "Reiniciar o NANO" no menu do tabuleiro para o voltar a arrancar.`,
         buttons: ['OK'],
       }).catch(() => {});
     }
@@ -369,6 +376,17 @@ async function stopBackend() {
   }
 }
 
+/**
+ * "Reduzir animações" (Settings), as the backend stores it. It arrives when
+ * the backend starts and each time it changes, so the island follows it even
+ * while the main window, the only other place that knows, is hidden.
+ */
+function applyReduceMotion(payload) {
+  if (!payload || typeof payload.reduceMotion !== 'boolean') return;
+  islandReduceMotion = payload.reduceMotion;
+  renderIsland();
+}
+
 /* ── Backend events -> overlay ──────────────────────────────────────────── */
 
 function onBackendEvent(event, payload) {
@@ -381,6 +399,7 @@ function onBackendEvent(event, payload) {
     applyOverlayView(overlayState.fromTurnEnd(payload));
     return;
   }
+  if (event === 'backend_started') applyReduceMotion(payload);
   if (event === 'backend_started' || event === 'ui_language') {
     if (payload && typeof payload.lang === 'string') {
       islandLanguage = island.languageOf(payload.lang);
@@ -388,6 +407,10 @@ function onBackendEvent(event, payload) {
       renderIsland();
       refreshTrayMenu();
     }
+    return;
+  }
+  if (event === 'ui_motion') {
+    applyReduceMotion(payload);
     return;
   }
   if (event === 'wake_state') {
@@ -523,7 +546,7 @@ function createMainWindow(port) {
     backgroundColor: '#181818',
     icon: appIcon(),
     show: false,
-    title: 'Nano',
+    title: 'NANO',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -609,9 +632,9 @@ function attachMainWindow(port) {
     showStartupScreen(window, 'error', code);
     if (!startedHidden && !window.isDestroyed()) window.show();
     const answer = await dialog.showMessageBox(window, {
-      type: 'error', title: 'Nano — interface indisponível',
-      message: 'Não foi possível abrir a interface do Nano.',
-      detail: `Código: ${code}. Podes tentar novamente ou sair e reabrir o Nano. ` +
+      type: 'error', title: 'NANO — interface indisponível',
+      message: 'Não foi possível abrir a interface do NANO.',
+      detail: `Código: ${code}. Podes tentar novamente ou sair e reabrir o NANO. ` +
         'Se continuar, reinstala a mesma versão. Os teus dados são preservados. ' +
         'O relatório local logs/startup-diagnostics.json contém apenas dados técnicos.',
       buttons: ['Tentar novamente', 'Sair'], defaultId: 0, cancelId: 1,
@@ -820,8 +843,8 @@ function notifyHiddenToTrayOnce() {
   hiddenNoticeShown = true;
   try {
     tray.displayBalloon({
-      title: 'O Nano continua a correr',
-      content: `A janela foi fechada, mas o Nano continua no tabuleiro. Usa ${humanAccelerator()} para falar com ele.`,
+      title: 'O NANO continua a correr',
+      content: `A janela foi fechada, mas o NANO continua no tabuleiro. Usa ${humanAccelerator()} para falar com ele.`,
       icon: fs.existsSync(ICON_PATH) ? ICON_PATH : undefined,
     });
   } catch (_) {
@@ -958,7 +981,13 @@ function currentIslandView() {
     peek: peekActive && islandReady && !isQuitting,
   });
   if (view && view.layer === 'idle' && wakeState.listening) view.wake = wakeDisplayPhrase();
-  return view ? island.translate(view, islandLanguage || systemLanguage()) : null;
+  const shown = view ? island.translate(view, islandLanguage || systemLanguage()) : null;
+  // Nubi in place of the N mark (the island page picks her face by state).
+  if (shown) {
+    shown.mascot = shellState.mascot !== false;
+    shown.reduceMotion = islandReduceMotion;
+  }
+  return shown;
 }
 
 function systemLanguage() {
@@ -1134,6 +1163,24 @@ function onIslandMedia(event, action) {
   backend.request('media_control', { action }).catch((err) => log('media_control failed:', err.message));
 }
 
+/** What Settings shows about the desktop shell, measured here. */
+function desktopStatus() {
+  return {
+    ...desktopDiagnostics(),
+    isDesktop: true,
+    version: app.getVersion(),
+    shortcut: humanAccelerator(),
+    shortcutRegistered: shortcutState.registered,
+    shortcutError: shortcutState.error,
+    overlayEnabled: shellState.overlayEnabled,
+    islandAlwaysVisible: shellState.islandMode === 'always',
+    mascot: shellState.mascot !== false,
+    autoLaunch: autoLaunchInfo(),
+    dataDir: canonicalDataDir(process.env),
+    packaged: !IS_DEV,
+  };
+}
+
 /** The pill was clicked: bring NANO forward. Nothing else, ever. */
 function onIslandOpen(event) {
   if (!overlayWindow || overlayWindow.isDestroyed() || event.sender !== overlayWindow.webContents) return;
@@ -1152,6 +1199,17 @@ function setIslandAlwaysVisible(enabled) {
   renderIsland();
   refreshTrayMenu();
   return shellState.islandMode === 'always';
+}
+
+/**
+ * Nubi, the mascot, on or off. The island is redrawn at once; the chat and
+ * voice mode read the same switch from the desktop status.
+ */
+function setMascot(enabled) {
+  shellState.mascot = Boolean(enabled);
+  saveShellState();
+  renderIsland();
+  return shellState.mascot;
 }
 
 /* ── Global activation shortcut ─────────────────────────────────────────── */
@@ -1301,7 +1359,7 @@ function startUpdater() {
   });
   updater.start({ enabled: shellState.autoUpdate });
   const result = updater.publicState().lastResult;
-  if (result) {
+  if (result && (result.ok || !result.reported)) {
     const text = updateText();
     showNativeNotification(result.ok
       ? { title: text.doneTitle, body: text.doneBody(result.version), silent: true }
@@ -1381,7 +1439,7 @@ function trayImage() {
 function createTray() {
   try {
     tray = new Tray(trayImage());
-    tray.setToolTip('Nano');
+    tray.setToolTip('NANO');
     tray.on('click', () => {
       if (mainWindow && mainWindow.isVisible() && mainWindow.isFocused()) mainWindow.hide();
       else showMainWindow();
@@ -1544,12 +1602,12 @@ async function restartNano() {
     const port = await startBackend();
     replaceMainWindow(port);
     registerShortcut();
-    log('O motor do Nano foi reiniciado.');
+    log('O motor do NANO foi reiniciado.');
   } catch (err) {
     recordFailure('backend_start_failed');
     await stopBackend();
-    dialog.showErrorBox('Nano — falha ao reiniciar',
-      'Código: backend_start_failed. Sai do Nano e volta a abrir. Se continuar, verifica o espaço livre e a pasta de dados indicada em Sobre, ou reinstala a mesma versão.');
+    dialog.showErrorBox('NANO — falha ao reiniciar',
+      'Código: backend_start_failed. Sai do NANO e volta a abrir. Se continuar, verifica o espaço livre e a pasta de dados indicada em Sobre, ou reinstala a mesma versão.');
   } finally {
     restarting = false;
   }
@@ -1616,19 +1674,7 @@ function registerRendererIpc() {
 
   ipcMain.handle('nano:window-state', () => currentWindowState());
 
-  ipcMain.handle('nano:desktop-status', () => ({
-    ...desktopDiagnostics(),
-    isDesktop: true,
-    version: app.getVersion(),
-    shortcut: humanAccelerator(),
-    shortcutRegistered: shortcutState.registered,
-    shortcutError: shortcutState.error,
-    overlayEnabled: shellState.overlayEnabled,
-    islandAlwaysVisible: shellState.islandMode === 'always',
-    autoLaunch: autoLaunchInfo(),
-    dataDir: canonicalDataDir(process.env),
-    packaged: !IS_DEV,
-  }));
+  ipcMain.handle('nano:desktop-status', () => desktopStatus());
 
   ipcMain.handle('nano:set-overlay-enabled', (_event, enabled) => {
     shellState.overlayEnabled = Boolean(enabled);
@@ -1641,6 +1687,7 @@ function registerRendererIpc() {
   });
 
   ipcMain.handle('nano:set-island-always-visible', (_event, enabled) => setIslandAlwaysVisible(enabled));
+  ipcMain.handle('nano:set-mascot', (_event, enabled) => setMascot(enabled));
 
   // The island's own two signals (overlay/preload.js). Both check that they
   // really come from the island window, and neither carries data that could
@@ -1720,9 +1767,9 @@ if (!gotLock) {
         // Two backends would mean two microphone owners, so we refuse rather
         // than produce a broken second Nano.
         dialog.showErrorBox(
-          'Nano já está a correr',
-          'Já existe um motor do Nano em execução (provavelmente iniciado pelo NANO.bat).\n\n' +
-          'Fecha essa janela e volta a abrir o Nano Desktop.',
+          'NANO já está a correr',
+          'Já existe um motor do NANO em execução (provavelmente iniciado pelo NANO.bat).\n\n' +
+          'Fecha essa janela e volta a abrir o NANO Desktop.',
         );
         isQuitting = true;
         app.quit();
@@ -1742,15 +1789,15 @@ if (!gotLock) {
       syncPeekWatcher();
       renderIsland();
       startUpdater();
-      log(`Nano Desktop pronto em http://127.0.0.1:${port}`);
+      log(`NANO Desktop pronto em http://127.0.0.1:${port}`);
     } catch (err) {
       recordFailure('backend_start_failed');
       log('Erro fatal no arranque: backend_start_failed', err && err.message ? `(${err.message})` : '');
       showStartupScreen(mainWindow, 'error', 'backend_start_failed');
       dialog.showErrorBox(
-        'Nano — não foi possível arrancar',
+        'NANO — não foi possível arrancar',
         'Código: backend_start_failed. O motor ou a interface não ficaram prontos.\n\n' +
-        'Fecha outras instâncias do Nano e tenta novamente. Verifica o espaço livre e as permissões ' +
+        'Fecha outras instâncias do NANO e tenta novamente. Verifica o espaço livre e as permissões ' +
         'da pasta %LOCALAPPDATA%\\NanoAssistant. Se continuar, reinstala a mesma versão; os dados são preservados.\n\n' +
         'Podes partilhar logs/startup-diagnostics.json dessa pasta: contém apenas dados técnicos, sem conversas nem chaves.',
       );
@@ -1807,6 +1854,9 @@ module.exports = {
     onIslandOpen,
     onIslandMedia,
     setIslandAlwaysVisible,
+    setMascot,
+    parseShellState,
+    desktopStatus,
     syncPeekWatcher,
     peekTick,
     setBackend: (value) => { backend = value; },
@@ -1826,11 +1876,11 @@ module.exports = {
     reset: () => {
       clearTimeout(overlayHideTimer); clearTimeout(overlayExitTimer); clearTimeout(islandExpiryTimer);
       overlayHideTimer = null; overlayExitTimer = null; islandExpiryTimer = null;
-      islandStack = new island.IslandStack(); islandLastSent = ''; islandReady = false; islandLanguage = null;
+      islandStack = new island.IslandStack(); islandLastSent = ''; islandReady = false; islandLanguage = null; islandReduceMotion = false;
       overlayWindow = null; mainWindow = null; overlayReady = false;
       pendingOverlayView = null; isQuitting = false;
       frontendReady = false; lastErrorCode = null;
-      shellState = { bounds: null, overlayEnabled: true, islandMode: 'hidden', autoUpdate: true };
+      shellState = { bounds: null, overlayEnabled: true, islandMode: 'hidden', autoUpdate: true, mascot: true };
       clearInterval(peekTimer); peekTimer = null; peekActive = false; peekZoneSince = 0; peekAwaySince = 0;
       islandPointerInside = false;
       wakeState = { enabled: false, listening: false, phrase: '' };

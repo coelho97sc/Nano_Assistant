@@ -12,7 +12,8 @@ security fixes land on `main` and can be included in later Beta releases.
 | Version | Supported |
 | --- | --- |
 | `main` (development) | Yes — fixes land here |
-| `0.4.0-beta.3` | Current public Beta ("Beta 4", second update); updates itself when a fix is released |
+| `0.4.0-beta.4` | Current public Beta ("Beta 4", third update); updates itself when a fix is released |
+| `0.4.0-beta.3` | Beta 4, second update; updates itself to the current Beta |
 | `0.4.0-beta.2` | Beta 4, first update; updates itself to the current Beta |
 | `0.4.0-beta.1` | Beta 4 as first published; updates itself to the current Beta |
 | `0.3.0-beta.1` | Previous Beta; update to the current Beta (by hand, it has no updater) |
@@ -120,10 +121,14 @@ it never executes in practice. See `docs/SECURITY_POLICY.md`.
 * **`core/mobile_link.py` and `core/mobile_server.py`** — NANO on the phone.
   Off by default. When on, a small HTTP server listens on the local network.
   Pairing needs the one-time QR secret (256-bit, 5 minutes) AND an approval on
-  the PC; each phone then has its own 256-bit key, and every request and answer
+  the PC, after the person compares the same 6-digit code on both screens.
+  Since protocol 3 the phone commits to its key before the PC picks a random
+  number of its own, and the code depends on both, so a phone that slipped in
+  with a photo of the QR cannot search for a key that gives the real phone's
+  code. Each phone then has its own 256-bit key, and every request and answer
   is AES-256-GCM sealed and bound to the device, the request id and the
   direction, with a ±5-minute window and replay rejection. A phone can call only
-  the methods registered in `core/main.py` (chat, conversations, agenda, memory,
+  the methods registered in `core/main_phone.py` (chat, conversations, agenda, memory,
   approvals, status, and the answer to a camera request): never settings, keys,
   permissions or the emergency stop.
   Approvals it answers are the same approvals the PC shows. Removing a phone on
@@ -147,6 +152,15 @@ it never executes in practice. See `docs/SECURITY_POLICY.md`.
   lets another party sit in a PC's room, is a vulnerability.
 * **Prompt injection** — external content (web pages, file contents, tool
   output) is data, never instructions. It may not grant a permission.
+* **`core/external_caution.py`** — an address can carry data out. Once a
+  conversation holds external content (the mark is saved with it), an address
+  the person did not write and no search returned runs only after a yes on a
+  card that shows it whole. Exact match only: the same site with another path
+  or query asks. Getting such an address opened, read or posted to without that
+  card, or hiding part of it on the card, is a vulnerability. In the same
+  conversation every key and shortcut asks too, one yes for one key; pasting,
+  cutting, Delete and Backspace always ask. Sending one without its card is a
+  vulnerability.
 
 ## Known limitations
 
@@ -162,6 +176,10 @@ Stated plainly rather than left for someone to discover:
   cannot stop a local program that simply sends a different header. A process at
   that privilege level can already read the credential store and modify Nano's
   own files, so this is an accepted limitation, not an oversight.
+* **Window titles and file names do not mark a conversation as external**, and a
+  search query is not an address: it goes to the search engine without a card.
+  A page that NANO reads can also redirect; the address asked about is the first
+  one, and private destinations stay blocked at every hop.
 * **In CLOUD and AUTO modes, message text and its assembled context are sent
   to a cloud provider** — Groq, Mistral or Google (Gemini). In AUTO a provider
   that was tried and failed has already received the request before the next one
@@ -177,6 +195,10 @@ Stated plainly rather than left for someone to discover:
   see in the history, and stops two identical calls in one response from both
   executing. It is not a transactional guarantee across turns, and it does not
   make a non-idempotent tool idempotent in general.
-* **No code signing yet.** Nothing is packaged or signed, so there is no
-  supply-chain guarantee on a built artifact — because there is no built
-  artifact.
+* **The Windows installer is not code-signed yet.** Windows shows "unknown
+  publisher" and SmartScreen may warn. Download only from this repository's
+  Releases page and check the file against `SHA256SUMS.txt`. Once installed,
+  NANO accepts an update only when the update feed carries this project's
+  signature (see [docs/UPDATES.md](docs/UPDATES.md)); that does not vouch for the
+  first download. The plan for signing is in
+  [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).

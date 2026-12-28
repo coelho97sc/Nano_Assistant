@@ -23,7 +23,7 @@ const PHASE_VIEW = Object.freeze({
   WAKE_DETECTED:     { state: 'activated',    label: 'A ouvir…' },
   COMMAND_LISTENING: { state: 'listening',    label: 'A ouvir…' },
   TRANSCRIBING:      { state: 'transcribing', label: 'A transcrever…' },
-  PROCESSING:        { state: 'processing',   label: 'A processar…' },
+  PROCESSING:        { state: 'processing',   label: 'A pensar…' },
   SPEAKING:          { state: 'speaking',     label: 'A falar…' },
   IDLE:              null,
   WAKE_LISTENING:    null,
@@ -43,7 +43,7 @@ const ERROR_LABEL = Object.freeze({
   // all, which is a device problem, not a quiet room.
   no_audio:              'Sem áudio do microfone',
   no_usable_command:     'Não percebi',
-  voice_turn_in_progress:'O Nano já está ocupado',
+  voice_turn_in_progress:'O NANO já está ocupado',
 });
 
 const GENERIC_ERROR = 'Não consegui responder';
@@ -81,6 +81,11 @@ function fromTurnEnd(payload) {
   // candidates on screen long enough to answer, instead of a 0.7s "Pronto".
   const choose = data.ok ? clarificationView(data.clarification) : null;
   if (choose) return choose;
+  // The turn ran, but what NANO said is why it could not answer (no key, no
+  // internet, a spent quota). "Pronto" would be the opposite of the truth.
+  if (data.ok && data.answered === false) {
+    return { visible: true, state: 'error', label: GENERIC_ERROR, hideAfterMs: HIDE_DELAY.error };
+  }
   if (data.ok) {
     // The phase stream already showed SPEAKING; fade out rather than flash a
     // redundant "done" state.
@@ -111,7 +116,7 @@ function busyView(payload) {
   return {
     visible: true,
     state: 'busy',
-    label: 'O Nano já está ocupado',
+    label: 'O NANO já está ocupado',
     detail: active ? `turno de ${active}` : '',
     hideAfterMs: HIDE_DELAY.busy,
   };
@@ -121,7 +126,7 @@ function busyView(payload) {
 function unavailableView(reason) {
   return {
     visible: true, state: 'error',
-    label: reason === 'not_ready' ? 'O Nano ainda está a arrancar' : GENERIC_ERROR,
+    label: reason === 'not_ready' ? 'O NANO ainda está a arrancar' : GENERIC_ERROR,
     hideAfterMs: HIDE_DELAY.error,
   };
 }

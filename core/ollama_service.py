@@ -224,7 +224,7 @@ def _cancelled_result(executable: str | None) -> dict:
     return {
         "available": False, "started": False, "reused": False, "executable": executable,
         "cancelled": True,
-        "detail": tr("O arranque do Ollama foi cancelado porque o Nano está a encerrar."),
+        "detail": tr("O arranque do Ollama foi cancelado porque o NANO está a encerrar."),
     }
 
 
@@ -320,7 +320,7 @@ def ensure_running(
             logger.info("Ollama pronto ao fim de %.1fs (nenhum modelo carregado).", elapsed)
             return {
                 "available": True, "started": True, "reused": False, "executable": executable,
-                "detail": tr("Ollama arrancado pelo Nano. Nenhum modelo carregado até ser preciso."),
+                "detail": tr("Ollama arrancado pelo NANO. Nenhum modelo carregado até ser preciso."),
             }
         if control is not None:
             control.sleep(0.5)
@@ -596,7 +596,7 @@ class StatusMonitor:
     def _starting_status(self, model: str, base_url: str) -> dict:
         """UNKNOWN, saying why: startup is still checking or launching Ollama."""
         status = describe_measurement(model, base_url, None)
-        status["detail"] = (tr("O Nano está a verificar ou a arrancar o Ollama; o modelo local fica disponível assim que o Ollama responder."))
+        status["detail"] = (tr("O NANO está a verificar ou a arrancar o Ollama; o modelo local fica disponível assim que o Ollama responder."))
         status["starting"] = True
         status["ageSeconds"] = None
         return status

@@ -8,11 +8,11 @@
  */
 import React, { useState } from "react";
 import type {
-  CloudProviderKey, ProviderInfo, ProviderPayload, SettingsPayload, VoiceDiagnostics,
+  CloudProviderKey, ProactiveStatus, ProviderInfo, ProviderPayload, SettingsPayload, VoiceDiagnostics,
 } from "../lib/backend";
 import { call } from "../lib/backend";
 import {
-  retryShortcut, setAutoLaunch, setIslandAlwaysVisible, setOverlayEnabled, useDesktopStatus,
+  retryShortcut, setAutoLaunch, setIslandAlwaysVisible, setMascot, setOverlayEnabled, useDesktopStatus,
 } from "../lib/desktop";
 import {
   AboutSection, EraseAllDataPanel, MemorySection, PcControlSection,
@@ -26,6 +26,7 @@ import type { Locale } from "../lib/i18n";
 import { tj } from "../lib/tj";
 import PhonePanel from "./PhonePanel";
 import VoiceSetupCard from "./VoiceSetupCard";
+import VoiceEngineCard from "./VoiceEngineCard";
 
 /**
  * The seven Settings categories.
@@ -41,7 +42,7 @@ export type Section = "general" | "ai" | "voice" | "pccontrol" | "memory" | "pri
 
 const SECTIONS: { value: Section; label: string; hint: string }[] = [
   { value: "general", label: t("Geral"), hint: t("Arranque, janela e aparência") },
-  { value: "ai", label: t("IA"), hint: t("Modo, provedores e modelos") },
+  { value: "ai", label: t("IA"), hint: t("Modo, serviços de IA e modelos") },
   { value: "voice", label: t("Voz"), hint: t("Microfone, atalho e resposta falada") },
   { value: "pccontrol", label: t("PC Control"), hint: t("O que o NANO pode fazer no computador") },
   { value: "memory", label: t("Memória"), hint: t("O que o NANO guarda sobre ti") },
@@ -145,6 +146,15 @@ function DesktopPanel() {
           onChange={(value) => run(() => setIslandAlwaysVisible(value))}
         />
       )}
+      {status.mascot !== undefined && (
+        <Toggle
+          label={t("Mascote (Nubi)")}
+          hint={t("A Nubi é a mascote do NANO: uma pequena nuvem que mostra na ilha, no chat e no modo de voz se ele está a ouvir, a pensar ou a falar. Desligada, volta o símbolo N.")}
+          checked={status.mascot}
+          disabled={busy}
+          onChange={(value) => run(() => setMascot(value))}
+        />
+      )}
       <Toggle
         label={t("Iniciar com o Windows")}
         hint={
@@ -159,7 +169,7 @@ function DesktopPanel() {
       />
 
       <div style={{ height: 12 }} />
-      <p className="dim" style={{ fontSize: 11, lineHeight: 1.6 }}>{tj("Fechar a janela esconde o NANO no tabuleiro para que o atalho continue a funcionar. Para o encerrar mesmo, usa {0} no menu do tabuleiro.", { 0: <strong>{t("Sair do Nano")}</strong> })}</p>
+      <p className="dim" style={{ fontSize: 11, lineHeight: 1.6 }}>{tj("Fechar a janela esconde o NANO no tabuleiro para que o atalho continue a funcionar. Para o encerrar mesmo, usa {0} no menu do tabuleiro.", { 0: <strong>{t("Sair do NANO")}</strong> })}</p>
     </Panel>
   );
 }
@@ -216,7 +226,7 @@ function WakePhraseTester({ phrase }: { phrase: string }) {
               }}
             >
               <Badge tone={entry.matched ? "accent" : "neutral"}>
-                {entry.matched ? "MATCH" : t("NO MATCH")}
+                {entry.matched ? t("Reconheci") : t("Não reconheci")}
               </Badge>
               <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                 <span className="dim">{entry.phrase} → </span>
@@ -468,7 +478,7 @@ type LocalSetup = {
   hardware?: { ram_gb: number; cpu_cores: number; gpu: { name: string; vram_gb: number } | null; free_disk_gb: number };
   recommended?: { model: string; sizeGb: number; label: string; why: string; warnings: string[] };
   choices?: { model: string; sizeGb: number; label: string; installed: boolean }[];
-  ollama?: { state: string; up: boolean; installed: string[]; currentModel: string; downloadUrl: string };
+  ollama?: { state: string; up: boolean; installed: string[]; currentModel: string; fastModel?: string; downloadUrl: string };
   download?: { state: string; model?: string; percent?: number; completedGb?: number; totalGb?: number; message?: string };
 };
 
@@ -554,6 +564,7 @@ function LocalSetupPanel() {
           {setup.download?.state === "done" && <p className="dim" style={{ fontSize: 12, marginTop: 6 }}>✓ {setup.download.message}</p>}
           {setup.download?.state === "error" && <p className="dim" role="alert" style={{ fontSize: 12, marginTop: 6 }}>{setup.download.message}</p>}
           {error && <p className="dim" role="alert" style={{ fontSize: 12, marginTop: 6 }}>{error}</p>}
+          <FastLocalModel setup={setup} onChanged={refresh} />
         </>
       )}
     </Panel>
@@ -561,8 +572,60 @@ function LocalSetupPanel() {
 }
 
 /**
- * NANO speaks first (core/proactive.py): a morning briefing and a heads-up
- * before events. Built locally from the agenda; no model, nothing sent.
+ * A second, smaller installed model for short answers (core/brain.py
+ * _local_model_for). Only installed models are offered, and "Desligado"
+ * keeps every local answer on the main model.
+ */
+function FastLocalModel({ setup, onChanged }: { setup: LocalSetup; onChanged: () => void }) {
+  const [error, setError] = useState("");
+  const installed = (setup.ollama?.installed ?? []).filter((m) => m !== setup.ollama?.currentModel);
+  const current = setup.ollama?.fastModel ?? "";
+  if (!setup.ollama?.up || (installed.length === 0 && !current)) return null;
+  const choose = async (model: string) => {
+    setError("");
+    const result = await call<{ ok: boolean; error?: string; detail?: string }>("set_local_fast_model", model);
+    if (!result?.ok) setError(result?.detail || t("Não foi possível escolher esse modelo."));
+    onChanged();
+  };
+  return (
+    <Field label={t("Modelo rápido para respostas curtas")}
+           hint={t("Um modelo mais pequeno responde a cumprimentos e perguntas simples em poucos segundos. Tudo o que usa ferramentas continua no modelo principal.")}>
+      <select className="select" value={current} onChange={(e) => { void choose(e.target.value); }}>
+        <option value="">{t("Desligado")}</option>
+        {Array.from(new Set([current, ...installed].filter(Boolean))).map((model) => (
+          <option key={model} value={model}>{model}</option>
+        ))}
+      </select>
+      {error && <p className="dim" role="alert" style={{ fontSize: 12, marginTop: 6 }}>{error}</p>}
+    </Field>
+  );
+}
+
+/** What each kind of notice is called where the person can turn it back on. */
+const NOTICE_KIND_LABEL: Record<string, string> = {
+  event: t("Avisos antes dos eventos"), network: t("Rede em baixo"), battery: t("Bateria fraca"),
+  briefing: t("Resumo da manhã"), prep: t("Preparar o dia seguinte"), download: t("Download terminado"),
+  disk: t("Disco quase cheio"), memory: t("Memória quase cheia"), weather: t("Tempo"),
+  suggestion: t("Sugestões"), bedtime: t("Hora de dormir"), break: t("Pausas"),
+  habit: t("Sugestões de hábitos"), uptime: t("Reiniciar o PC"), battery_full: t("Bateria carregada"),
+  overdue: t("Lembretes em atraso"), welcome: t("Bem-vindo de volta"),
+};
+
+const DECISION_LABEL: Record<string, string> = {
+  deliver: t("mostrado"), hold: t("guardado para depois"), drop: t("não mostrado"),
+};
+const REASON_LABEL: Record<string, string> = {
+  level: t("nível escolhido"), muted: t("desligaste este tipo"), repeat: t("repetido"),
+  snoozed: t("silêncio"), quiet: t("horas de silêncio"), busy: t("jogo ou ecrã inteiro"),
+  away: t("não estavas ao PC"), rate: t("muitos avisos seguidos"), daily: t("limite diário de sugestões"),
+  later: t("dado mais tarde"),
+};
+
+/**
+ * NANO speaks first (core/proactive.py, core/suggestions.py): how much, out
+ * loud or not, the morning briefing with the weather, events, the evening
+ * offer to prepare, and suggestions by context. Everything goes through the
+ * notice gate (core/notice_gate.py), configured in the next panel.
  */
 function ProactivePanel({ proactive, onUpdate, onShowBriefing }: {
   proactive?: SettingsPayload["proactive"];
@@ -571,19 +634,57 @@ function ProactivePanel({ proactive, onUpdate, onShowBriefing }: {
 }) {
   const briefing = proactive?.briefing ?? true;
   const alerts = proactive?.eventAlerts ?? true;
+  const level = proactive?.level ?? "balanced";
+  const suggestionsOn = proactive?.suggestions ?? true;
+  const [city, setCity] = useState(proactive?.weatherCity ?? "");
+  React.useEffect(() => { setCity(proactive?.weatherCity ?? ""); }, [proactive?.weatherCity]);
   return (
     <Panel title={t("O NANO fala primeiro")}>
+      <Field label={t("Quanto o NANO fala sozinho")}
+             hint={level === "off" ? t("Só avisos críticos, como a bateria a acabar ou algo que lhe pediste para vigiar.")
+               : level === "essential" ? t("Só o importante: um evento a começar, bateria fraca, a rede caiu.")
+               : level === "balanced" ? t("O importante e o útil (resumo, downloads, disco, memória) e poucas sugestões por dia.")
+               : t("Tudo, com limites mais largos.")}>
+        <SegmentedControl<"off" | "essential" | "balanced" | "all">
+          label={t("Quanto o NANO fala sozinho")} value={level}
+          onChange={(value) => onUpdate("proactive_level", value)}
+          options={[
+            { value: "off", label: t("Desligado") },
+            { value: "essential", label: t("Essencial") },
+            { value: "balanced", label: t("Equilibrado") },
+            { value: "all", label: t("Tudo") },
+          ]}
+        />
+      </Field>
+      <Field label={t("Dizer os avisos em voz alta")}
+             hint={t("Com a voz do NANO, como o JARVIS. Nunca durante as horas de silêncio, um jogo em ecrã inteiro ou uma conversa por voz.")}>
+        <select className="select" value={proactive?.speak ?? "important"}
+                onChange={(e) => onUpdate("proactive_speak", e.target.value)}>
+          <option value="off">{t("Não, só mostrar")}</option>
+          <option value="important">{t("Só o resumo e os importantes")}</option>
+          <option value="all">{t("Todos")}</option>
+        </select>
+      </Field>
       <Toggle
         label={t("Resumo da manhã")}
-        hint={t("Uma vez por dia, à hora escolhida (ou quando ligas o PC depois dela), o NANO diz bom dia e mostra a agenda e os lembretes de hoje. É feito no teu PC, sem IA na nuvem.")}
+        hint={t("Uma vez por dia, depois da hora escolhida e quando estás ao PC, o NANO diz bom dia, a agenda e os lembretes de hoje e o tempo. É feito no teu PC, sem IA na nuvem.")}
         checked={briefing}
         onChange={(value) => onUpdate("proactive_briefing", value)}
       />
       {briefing && (
-        <Field label={t("Hora do resumo")}>
-          <input className="input" type="time" value={proactive?.briefingTime ?? "08:00"}
-                 onChange={(e) => { if (/^\d{2}:\d{2}$/.test(e.target.value)) onUpdate("proactive_briefing_time", e.target.value); }} />
-        </Field>
+        <>
+          <Field label={t("Hora do resumo")}>
+            <input className="input" type="time" value={proactive?.briefingTime ?? "08:00"}
+                   onChange={(e) => { if (/^\d{2}:\d{2}$/.test(e.target.value)) onUpdate("proactive_briefing_time", e.target.value); }} />
+          </Field>
+          <Field label={t("Cidade para o tempo")}
+                 hint={t("Opcional. Só o nome da cidade vai para o Open-Meteo (grátis, sem conta) para saber o tempo. Vazio: o resumo não fala do tempo.")}>
+            <input className="input" value={city} maxLength={60} placeholder={t("Ex.: Porto")}
+                   onChange={(e) => setCity(e.target.value)}
+                   onBlur={() => { if (city.trim() !== (proactive?.weatherCity ?? "")) onUpdate("weather_city", city.trim()); }}
+                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} />
+          </Field>
+        </>
       )}
       <Toggle
         label={t("Avisar antes dos eventos")}
@@ -607,9 +708,149 @@ function ProactivePanel({ proactive, onUpdate, onShowBriefing }: {
         checked={proactive?.prep ?? true}
         onChange={(value) => onUpdate("proactive_prep", value)}
       />
+      <Toggle
+        label={t("Sugestões pelo contexto")}
+        hint={t("O NANO repara no momento e sugere. Cada sugestão tem “Não me avises disto”.")}
+        checked={suggestionsOn}
+        onChange={(value) => onUpdate("proactive_suggestions", value)}
+      />
+      {suggestionsOn && (
+        <>
+          <Toggle
+            label={t("Os teus hábitos")}
+            hint={t("Se costumas ativar um protocolo a esta hora, o NANO oferece-se para o ativar. Guarda só o dia e a hora em que o usaste.")}
+            checked={proactive?.habits ?? true}
+            onChange={(value) => onUpdate("proactive_habits", value)}
+          />
+          <Toggle
+            label={t("Hora de dormir")}
+            hint={t("Depois da meia-noite, se ainda estás ao PC, lembra as horas e o que tens de manhã. Uma vez por noite, sem falar alto.")}
+            checked={proactive?.bedtime ?? true}
+            onChange={(value) => onUpdate("proactive_bedtime", value)}
+          />
+          <Toggle
+            label={t("Lembrar pausas")}
+            hint={t("Depois de 2 horas seguidas ao PC, sugere uma pausa de 5 minutos.")}
+            checked={proactive?.breaks ?? false}
+            onChange={(value) => onUpdate("proactive_breaks", value)}
+          />
+        </>
+      )}
       <div style={{ marginTop: 8 }}>
         <Button size="sm" onClick={onShowBriefing}>{t("Mostrar o resumo agora")}</Button>
       </div>
+    </Panel>
+  );
+}
+
+/**
+ * The anti-annoyance filter (core/notice_gate.py): silence now, quiet hours,
+ * games in full screen, being away, the kinds the person turned off, and what
+ * happened to the last notices, so "why didn't NANO tell me?" has an answer.
+ */
+function QuietPanel({ proactive, onUpdate }: {
+  proactive?: SettingsPayload["proactive"];
+  onUpdate: (key: string, value: any) => void;
+}) {
+  const [status, setStatus] = useState<ProactiveStatus | null>(null);
+  const refresh = React.useCallback(async () => {
+    const value = await call<ProactiveStatus>("get_proactive_status");
+    if (value?.ok) setStatus(value);
+  }, []);
+  // Silence ends and notices arrive while the page is open: read it again
+  // now and then (a cheap local call, no network).
+  React.useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+  const snooze = async (minutes: number) => {
+    await call("set_proactive_snooze", minutes);
+    void refresh();
+  };
+  const unmute = async (kind: string) => {
+    await call("unmute_notice_kind", kind);
+    void refresh();
+  };
+  const quiet = proactive?.quietEnabled ?? true;
+  const active = status?.snooze.active ?? false;
+  return (
+    <Panel title={t("Não incomodar")}>
+      <div className="quiet-now" role="status">
+        <span className={active ? "" : "muted"}>
+          {active ? t("Em silêncio até às {0}. Só passam avisos críticos.", { 0: status?.snooze.until ?? "" })
+            : t("O NANO pode falar contigo agora.")}
+        </span>
+        <div className="inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          {active ? (
+            <Button size="sm" onClick={() => { void snooze(0); }}>{t("Acabar o silêncio")}</Button>
+          ) : (
+            <>
+              <Button size="sm" onClick={() => { void snooze(60); }}>{t("Silêncio 1 hora")}</Button>
+              <Button size="sm" variant="ghost" onClick={() => { void snooze(-1); }}>{t("Até amanhã")}</Button>
+            </>
+          )}
+        </div>
+      </div>
+      <p className="dim" style={{ fontSize: 12, margin: "4px 0 12px" }}>
+        {t("Também podes dizer “Ei Nano, não me incomodes durante uma hora” e “podes voltar a falar”.")}
+      </p>
+      <Toggle
+        label={t("Horas de silêncio")}
+        hint={t("Nestas horas o NANO não fala nem faz som. O importante aparece sem som; o resto fica para de manhã, num resumo curto.")}
+        checked={quiet}
+        onChange={(value) => onUpdate("proactive_quiet_enabled", value)}
+      />
+      {quiet && (
+        <div className="routine-form">
+          <Field label={t("Das")}>
+            <input className="input" type="time" value={proactive?.quiet_start ?? "23:00"}
+                   onChange={(e) => { if (/^\d{2}:\d{2}$/.test(e.target.value)) onUpdate("proactive_quiet_start", e.target.value); }} />
+          </Field>
+          <Field label={t("Às")}>
+            <input className="input" type="time" value={proactive?.quiet_end ?? "07:30"}
+                   onChange={(e) => { if (/^\d{2}:\d{2}$/.test(e.target.value)) onUpdate("proactive_quiet_end", e.target.value); }} />
+          </Field>
+        </div>
+      )}
+      <Toggle
+        label={t("Respeitar jogos e ecrã inteiro")}
+        hint={t("Quando o Windows diz que estás num jogo, num filme em ecrã inteiro ou numa apresentação, o NANO guarda os avisos para depois.")}
+        checked={proactive?.respectFullscreen ?? true}
+        onChange={(value) => onUpdate("proactive_respect_fullscreen", value)}
+      />
+      <Toggle
+        label={t("Guardar avisos quando não estou ao PC")}
+        hint={t("Sem teclado nem rato há 10 minutos, o NANO guarda o que não é urgente e diz-te tudo quando voltas.")}
+        checked={proactive?.holdWhenAway ?? true}
+        onChange={(value) => onUpdate("proactive_hold_when_away", value)}
+      />
+      {status && status.muted.length > 0 && (
+        <Field label={t("Avisos que desligaste")}>
+          <div className="msg__choices" style={{ marginTop: 0 }}>
+            {status.muted.map((kind) => (
+              <button key={kind} type="button" className="choice-chip" onClick={() => { void unmute(kind); }}
+                      title={t("Voltar a avisar")} aria-label={t("Voltar a avisar: {0}", { 0: NOTICE_KIND_LABEL[kind] ?? kind })}>
+                {NOTICE_KIND_LABEL[kind] ?? kind} ✕
+              </button>
+            ))}
+          </div>
+        </Field>
+      )}
+      {status && status.history.length > 0 && (
+        <details className="quiet-history">
+          <summary>{t("Últimos avisos")}</summary>
+          <ul>
+            {status.history.slice(0, 10).map((item, index) => (
+              <li key={`${item.at}-${index}`}>
+                <span className="dim">{item.at.slice(11)}</span> {item.title || NOTICE_KIND_LABEL[item.kind] || item.kind}
+                <span className="dim"> · {DECISION_LABEL[item.decision] ?? item.decision}
+                  {item.reason ? ` (${REASON_LABEL[item.reason] ?? item.reason})` : ""}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </Panel>
   );
 }
@@ -663,15 +904,7 @@ function PersonalityPanel({ personality, onUpdate }: {
                   onChange={(e) => setNotes(e.target.value)}
                   onBlur={() => { if (notes !== (personality?.instructions ?? "")) onUpdate("personality_instructions", notes); }} />
       </Field>
-      {personality?.voices && personality.voices.length > 0 && (
-        <Field label={t("Voz")} hint={t("A voz que lê as respostas, entre as vozes naturais da língua da interface.")}>
-          <select className="select" value={personality.voice ?? ""}
-                  onChange={(e) => onUpdate("tts_voice", e.target.value)}>
-            <option value="">{t("Automática (segue a língua)")}</option>
-            {personality.voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
-          </select>
-        </Field>
-      )}
+      <p className="dim" style={{ fontSize: 12 }}>{t("A voz que lê as respostas escolhe-se em Voz → Voz do NANO.")}</p>
     </Panel>
   );
 }
@@ -698,6 +931,15 @@ function PcAlertsPanel({ alerts, onUpdate }: {
       <Toggle label={t("Download terminado")}
               hint={t("Avisa quando um ficheiro novo acaba de chegar à pasta Transferências. Só lê o nome do ficheiro.")}
               checked={alerts?.downloads ?? true} onChange={(v) => onUpdate("pc_alerts_downloads", v)} />
+      <Toggle label={t("Memória quase cheia")}
+              hint={t("Avisa quando a memória passa dos 90% durante 2 minutos, diz que app gasta mais e oferece-se para a fechar (fechar pede sempre confirmação).")}
+              checked={alerts?.memory ?? true} onChange={(v) => onUpdate("pc_alerts_memory", v)} />
+      <Toggle label={t("Bateria carregada")}
+              hint={t("Diz quando a bateria chega aos 100% com o carregador ligado, uma vez por carga.")}
+              checked={alerts?.battery_full ?? true} onChange={(v) => onUpdate("pc_alerts_battery_full", v)} />
+      <Toggle label={t("Reiniciar o PC")}
+              hint={t("Sugere reiniciar quando o PC está ligado há uma semana ou mais, no máximo uma vez por semana.")}
+              checked={alerts?.uptime ?? true} onChange={(v) => onUpdate("pc_alerts_uptime", v)} />
     </Panel>
   );
 }
@@ -820,12 +1062,12 @@ export default function SettingsPage({
             <Panel title={t("Modo")}>
               <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>{t("A cloud é o cérebro normal do NANO: é rápida e não consome RAM local. O Ollama fica como alternativa local e de privacidade.")}</p>
               <SegmentedControl<"AUTO" | "CLOUD" | "LOCAL">
-                label={t("Modo de provedor")}
+                label={t("Modo de IA")}
                 value={(providers?.mode ?? "AUTO") as any}
                 onChange={onSetMode}
                 options={[
-                  { value: "AUTO", label: t("Automático"), hint: t("Provedor preferido, depois o outro, depois o Ollama") },
-                  { value: "CLOUD", label: t("Cloud"), hint: t("Apenas o provedor cloud escolhido") },
+                  { value: "AUTO", label: t("Automático"), hint: t("Serviço de IA preferido, depois o outro, depois o Ollama") },
+                  { value: "CLOUD", label: t("Cloud"), hint: t("Apenas o serviço de IA na nuvem escolhido") },
                   { value: "LOCAL", label: t("Local"), hint: t("Apenas Ollama; o texto das mensagens não sai do computador") },
                 ]}
               />
@@ -837,7 +1079,7 @@ export default function SettingsPage({
                 <>
                   <div style={{ height: 14 }} />
                   <SegmentedControl<CloudProviderKey>
-                    label={t("Provedor preferido")}
+                    label={t("Serviço de IA preferido")}
                     value={preferred as CloudProviderKey}
                     onChange={onSetPreferredCloud}
                     options={cloudKeys.map((key) => ({
@@ -992,6 +1234,8 @@ export default function SettingsPage({
               </div>
             </Panel>
 
+            <VoiceEngineCard />
+
             <Panel title={t("Resposta falada")}>
               <Toggle
                 label={t("Ler as respostas em voz alta")}
@@ -1033,7 +1277,7 @@ export default function SettingsPage({
 
             <WakePhraseTester phrase={voice.wakePhrase} />
 
-            {/* Honest microphone diagnostics: what Nano is really hearing. */}
+            {/* Honest microphone diagnostics: what NANO is really hearing. */}
             {voice.audio && (
               <Panel title={t("Diagnóstico do microfone")}>
                 {voice.explain && (
@@ -1100,7 +1344,7 @@ export default function SettingsPage({
               />
               <Toggle
                 label={t("Modo avançado")}
-                hint={t("Mostra os detalhes técnicos de cada resposta e as páginas de agentes e componentes.")}
+                hint={t("Mostra os detalhes técnicos de cada resposta e as páginas de tarefas, agentes e componentes.")}
                 checked={advancedMode}
                 onChange={onAdvancedMode}
               />
@@ -1110,6 +1354,7 @@ export default function SettingsPage({
             <PhonePanel />
             <ProactivePanel proactive={settings.proactive} onUpdate={onUpdate}
                             onShowBriefing={() => { void call("get_briefing_now"); }} />
+            <QuietPanel proactive={settings.proactive} onUpdate={onUpdate} />
             <PcAlertsPanel alerts={settings.pcAlerts} onUpdate={onUpdate} />
             <DesktopPanel />
             {advancedMode && (
@@ -1150,14 +1395,15 @@ export default function SettingsPage({
           <div className="stack">
             <Panel title={t("Onde correm os teus dados")}>
               <p className="muted" style={{ fontSize: 13, lineHeight: 1.7 }}>{tj("A memória, o histórico de conversa, a transcrição de voz e a deteção da wake phrase acontecem {0}.", { 0: <strong>{t("sempre neste computador")}</strong> })}
-                <br /><br />{t("No modo Automático ou Cloud, o texto das tuas mensagens é enviado ao fornecedor na nuvem que escolheste (Groq, Google Gemini ou Mistral) para gerar a resposta. No modo Local, o texto das mensagens não sai do computador.")}</p>
+                <br /><br />{t("No modo Automático ou Cloud, o texto das tuas mensagens é enviado ao serviço de IA na nuvem que escolheste (Groq, Google Gemini ou Mistral) para gerar a resposta. No modo Local, o texto das mensagens não sai do computador.")}</p>
             </Panel>
 
-            {/* Stated separately and plainly because it is the one thing that
-                leaves the machine REGARDLESS of provider mode. Saying "no modo
-                Local nada sai do computador" without this would be false. */}
-            <Panel title={t("Resposta falada")} action={<Badge tone="info">{t("sai do computador")}</Badge>}>
-              <p className="muted" style={{ fontSize: 13, lineHeight: 1.7 }}>{tj("Quando o NANO lê uma resposta em voz alta, usa o serviço de voz da Microsoft ({0}). O {1} é enviado à Microsoft para gerar o áudio — {2}.", { 0: <code>edge-tts</code>, 1: <strong>{t("texto que vai ser lido")}</strong>, 2: <strong>{t("em qualquer modo, incluindo Local")}</strong> })}
+            {/* Stated separately because the voice is a second service: the
+                text read goes to it. In Local mode only the voices of this PC
+                speak (core/speech_engines.py), so nothing is sent. */}
+            <Panel title={t("Resposta falada")}
+                   action={<Badge tone="info">{providers?.mode === "LOCAL" ? t("fica no computador") : t("sai do computador")}</Badge>}>
+              <p className="muted" style={{ fontSize: 13, lineHeight: 1.7 }}>{tj("Nos modos Automático e Cloud, a voz normal do NANO é a da Microsoft ({0}): o {1} é enviado para gerar o áudio (à ElevenLabs, se a escolheres). No modo Local, {2}.", { 0: <code>edge-tts</code>, 1: <strong>{t("texto que vai ser lido")}</strong>, 2: <strong>{t("só falam as vozes deste PC e nada é enviado")}</strong> })}
               </p>
               <div style={{ height: 8 }} />
               <MetricRow
@@ -1165,11 +1411,12 @@ export default function SettingsPage({
                 value={
                   <StatusIndicator
                     state={voice.ttsEnabled ? "READY" : "DISABLED"}
-                    label={voice.ttsEnabled ? t("ativa — o texto lido é enviado") : t("desligada — nada é enviado")}
+                    label={!voice.ttsEnabled ? t("desligada — nada é enviado")
+                      : providers?.mode === "LOCAL" ? t("ativa — só com as vozes deste PC") : t("ativa — o texto lido é enviado")}
                   />
                 }
               />
-              <p className="dim" style={{ fontSize: 11, marginTop: 8, lineHeight: 1.6 }}>{t("Para que nada saia do computador, desliga a resposta falada em Definições → Voz. A transcrição do que dizes (Whisper) continua a ser feita localmente e nunca é enviada.")}</p>
+              <p className="dim" style={{ fontSize: 11, marginTop: 8, lineHeight: 1.6 }}>{t("Para que o texto lido nunca saia do computador, usa o modo Local ou desliga a resposta falada em Definições → Voz. A transcrição do que dizes (Whisper) continua a ser feita localmente e nunca é enviada.")}</p>
             </Panel>
 
             {/* Off by default. The text it reads goes to the model, which is
@@ -1193,7 +1440,7 @@ export default function SettingsPage({
             <Panel title={t("Ver o ecrã com IA")} action={<Badge tone="info">{t("opcional")}</Badge>}>
               <Toggle
                 label={t("Permitir que o NANO veja o ecrã com um modelo de visão")}
-                hint={t("Quando pedes (\u201co que estou a ver?\u201d, \u201cajuda-me com este erro\u201d), o NANO tira uma imagem da janela, monitor ou região e pede a um modelo de visão que a descreva. Pede sempre confirmação, nunca olha para gestores de palavras-passe e não guarda a imagem. No modo AUTO ou CLOUD a imagem vai ao fornecedor na nuvem; no modo LOCAL só usa um modelo de visão do Ollama e nada sai do PC.")}
+                hint={t("Quando pedes (\u201co que estou a ver?\u201d, \u201cajuda-me com este erro\u201d), o NANO tira uma imagem da janela, monitor ou região e pede a um modelo de visão que a descreva. Pede sempre confirmação, nunca olha para gestores de palavras-passe e não guarda a imagem. No modo AUTO ou CLOUD a imagem vai ao serviço de IA na nuvem; no modo LOCAL só usa um modelo de visão do Ollama e nada sai do PC.")}
                 checked={Boolean(settings.screenVision?.enabled)}
                 onChange={(value) => onUpdate("screen_vision_enabled", value)}
               />

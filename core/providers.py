@@ -172,7 +172,7 @@ PROVIDER_NAMES: dict[str, str] = {
 
 def provider_name(provider: Any) -> str:
     key = str(provider or "").strip().lower()
-    return PROVIDER_NAMES.get(key, key.capitalize() or "Provedor")
+    return PROVIDER_NAMES.get(key, key.capitalize() or tr("Serviço de IA"))
 
 
 def parse_preferred_cloud(value: Any) -> str:
@@ -564,7 +564,7 @@ def resolve_route(mode: ProviderMode, groq: dict, ollama: dict, *,
 
     cloud_detail = " ".join(f"{provider_name(pid)}: {p.get('detail')}" for pid, p in clouds)
     return _route("none", "", usable=False, fallback=False, mode=mode, tier=tier,
-                  reason=tr("Nenhum provedor disponível. {clouds} Ollama: {ollama}", clouds=cloud_detail, ollama=ollama['detail']),
+                  reason=tr("Nenhum serviço de IA disponível. {clouds} Ollama: {ollama}", clouds=cloud_detail, ollama=ollama['detail']),
                   passed_over=_passed_over(clouds))
 
 

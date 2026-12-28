@@ -18,7 +18,9 @@ test('every phase of a real voice turn maps to a visible state', () => {
     ['WAKE_DETECTED', 'activated', 'A ouvir…'],
     ['COMMAND_LISTENING', 'listening', 'A ouvir…'],
     ['TRANSCRIBING', 'transcribing', 'A transcrever…'],
-    ['PROCESSING', 'processing', 'A processar…'],
+    // The same words the app uses (VoiceMode.tsx, core/voice.py): one state,
+    // one name, wherever it is read.
+    ['PROCESSING', 'processing', 'A pensar…'],
     ['SPEAKING', 'speaking', 'A falar…'],
   ];
   for (const [phase, state, label] of expected) {
@@ -86,7 +88,7 @@ suite('overlay busy state');
 test('a refused second activation reports busy, honestly', () => {
   const view = overlay.busyView({ busy: true, active_source: 'hotkey' });
   assert.strictEqual(view.state, 'busy');
-  assert.strictEqual(view.label, 'O Nano já está ocupado');
+  assert.strictEqual(view.label, 'O NANO já está ocupado');
   assert.ok(view.hideAfterMs > 0, 'busy must not stick on screen');
 });
 

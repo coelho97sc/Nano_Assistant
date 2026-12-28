@@ -147,6 +147,21 @@
   }
   #island[data-hover="true"] #idle-text { opacity: 1; transform: none; transition-delay: 120ms; }
 
+  /* Nubi, the mascot (on unless switched off in Settings), in place of the N
+     and of the "done" and "error" icons. overlay.js fills these with the one
+     drawing the app uses too (nubi.js); the main process picks the face from
+     the state. Listening keeps the microphone. Sizes are multiples of four, so
+     they stay whole screen pixels at 125% and 150%. She never moves here. */
+  svg.nubi { display: none; flex: none; overflow: visible; }
+  #l-idle svg.nubi { width: 20px; height: 20px; }
+  #island .lead svg.nubi { width: 24px; height: 24px; }
+  #island[data-size="wide"] .lead svg.nubi { width: 28px; height: 28px; }
+  #island[data-mascot="true"] #l-idle svg.nubi,
+  #island[data-icon="nubi"] .lead svg.nubi { display: block; }
+  #island[data-mascot="true"] #l-idle img.mark { display: none; }
+  .nubi__edge { fill: none; stroke: none; }
+  .nubi__alert { fill: #F2C14E; }
+
   /* Pill: lead icon, text, trailing live sign. */
   #l-pill { padding: 0 16px 0 7px; gap: 10px; }
   #island[data-size="wide"] #l-pill { padding-left: 11px; gap: 12px; }
@@ -393,18 +408,18 @@
   #island[data-visible="false"] *,
   #island[data-layout="idle"] * { animation: none !important; }
 
-  @media (prefers-reduced-motion: reduce) {
-    #island, #island *, .layout { animation: none !important; transition-duration: 1ms !important; transition-delay: 0ms !important; }
-    #island { transition: opacity 120ms linear !important; }
-    .layout { filter: none !important; transform: none !important; }
-    /* The states stay distinguishable without motion. */
-    .viz i { height: 10px; }
-    .dots i { opacity: .8; }
-    #island[data-state="processing"] #pill-label,
-    #island[data-state="thinking"] #pill-label { background: none; color: var(--text); }
-    .icon-check path { stroke-dashoffset: 0 !important; }
-    .eq i { height: 10px !important; }
-  }
+  /* Reduced motion: the person's "Reduzir animações" in NANO, or the one in
+     Windows. overlay.js sets this attribute from either. */
+  [data-reduce-motion="true"] :is(#island, #island *, .layout) { animation: none !important; transition-duration: 1ms !important; transition-delay: 0ms !important; }
+  [data-reduce-motion="true"] #island { transition: opacity 120ms linear !important; }
+  [data-reduce-motion="true"] .layout { filter: none !important; transform: none !important; }
+  /* The states stay distinguishable without motion. */
+  [data-reduce-motion="true"] .viz i { height: 10px; }
+  [data-reduce-motion="true"] .dots i { opacity: .8; }
+  [data-reduce-motion="true"] #island[data-state="processing"] #pill-label,
+  [data-reduce-motion="true"] #island[data-state="thinking"] #pill-label { background: none; color: var(--text); }
+  [data-reduce-motion="true"] .icon-check path { stroke-dashoffset: 0 !important; }
+  [data-reduce-motion="true"] .eq i { height: 10px !important; }
 </style>
 </head>
 <body>
@@ -433,6 +448,7 @@
     <div class="layout" id="l-idle" aria-hidden="true">
       <!-- The approved N, generated from the same master as the app icon. -->
       <img class="mark" src="nano-mark.png" alt="" draggable="false" />
+      <svg class="nubi" id="idle-nubi" aria-hidden="true"></svg>
       <div id="idle-text"><b id="idle-name">NANO</b><span id="idle-hint"></span></div>
       <span class="ready"></span>
     </div>
@@ -441,6 +457,7 @@
       <div class="lead" aria-hidden="true">
         <span class="disc"></span><span class="pulse"></span><span class="ring"></span>
         <img class="icon icon-mark mark" src="nano-mark.png" alt="" draggable="false" />
+        <svg class="nubi" id="pill-nubi" aria-hidden="true"></svg>
         <svg class="icon icon-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#g-mic"/></svg>
         <svg class="icon icon-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><use href="#g-gear"/></svg>
         <svg class="icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
@@ -513,6 +530,7 @@
     </div>
   </div>
 
+  <script src="nubi.js"></script>
   <script src="overlay.js"></script>
 </body>
 </html>

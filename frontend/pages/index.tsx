@@ -36,7 +36,8 @@ import { BRAND_NAME } from "../lib/brand";
 import FirstRunGuide from "../components/FirstRunGuide";
 import DiagnosticsPanel from "../components/DiagnosticsPanel";
 import {
-  Composer, Conversation, Message, SidePanel, ToolEvent, cleanAssistantText, type PanelDoc,
+  Composer, Conversation, Message, SidePanel, ToolEvent, cleanAssistantText, refreshRecallTitles, settleTools,
+  turnWords, wentWrong, type Failure, type PanelDoc, type NoticeAction, type NoticeInfo,
 } from "../components/Conversation";
 import {
   ActivityPage, AgentsPage, IntegrationsPage,
@@ -61,6 +62,7 @@ import { useIsDesktop } from "../lib/desktop";
 import { APP_VERSION } from "../lib/version";
 import { locale, normaliseLocale, reloadInLocale, t } from "../lib/i18n";
 import { toPayload, type PendingFile } from "../lib/attachments";
+import { nameToolsIn, toolRunning } from "../lib/toolNames";
 
 
 export interface ConfirmRequest {
@@ -87,23 +89,32 @@ const userMessageId = (requestId: string) => `user:${requestId}`;
  * "A pensar…" (the per-message technical details still say exactly which
  * provider answered and why); anything else keeps its own short text.
  */
-/** Tools whose raw name says little: a sentence for the status line and card. */
-const TOOL_SUMMARY: Record<string, () => string> = {
-  deep_research: () => t("A investigar a fundo: várias pesquisas e sítios…"),
-};
-
-function toolStatus(name: string): string {
-  return TOOL_SUMMARY[name]?.() ?? t("A usar {0}…", { 0: name });
-}
-
 function friendlyStatus(raw: string): string {
   const text = String(raw ?? "").replace(/^_thinking_:?\s*/, "").trim();
   // 🧠 local fallback, 🔄 switching provider: routing, not activity.
   if (/^[🧠🔄]/u.test(text) || /^\\?🔄/u.test(text)) return "";
   const clean = text.replace(/^[⚙️]+\s*/u, "").trim();
   // A long sentence is an explanation, not a status. The details panel has it.
-  return clean.length > 80 ? "" : clean;
+  return clean.length > 80 ? "" : nameToolsIn(clean);
 }
+
+/**
+ * Why a turn has no answer, for the person. The backend's `detail` is a
+ * sentence; its codes ("processing_error") are for the log and never shown.
+ */
+const noAnswer = (detail?: unknown): Failure => ({
+  title: t("Não foi possível responder"),
+  detail: String(detail ?? "").trim() || t("O NANO não conseguiu acabar esta resposta."),
+});
+
+/** A message that never became a turn: no ACK at all, or one that said no. */
+const notSent = (ack: { error?: string } | null | undefined): Failure => ack == null
+  ? { title: t("Sem resposta do motor do NANO"),
+      detail: t("A ligação caiu ou expirou. Recarrega para voltar a ligar."), reload: true }
+  : { title: t("A mensagem não foi aceite"),
+      detail: /attachment|pdf|image/.test(ack.error ?? "")
+        ? t("O NANO não conseguiu ler um dos ficheiros. Se tentares de novo, a mensagem segue sem ficheiros.")
+        : t("O NANO não a conseguiu começar a tratar.") };
 
 /**
  * Whether the window matches a width query -- narrow enough that the sidebar
@@ -129,7 +140,7 @@ function useNarrow(query = "(max-width: 1024px)"): boolean {
 type ThemePref = "system" | "dark" | "light";
 
 /** Pages for developers, hidden until Modo avançado is on. */
-const ADVANCED_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["agents", "integrations"]);
+const ADVANCED_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["agents", "integrations", "tasks"]);
 
 /** A media query's live answer, with a fallback until it is known. */
 function useMediaQuery(query: string, fallback: boolean): boolean {
@@ -184,8 +195,9 @@ export default function Home() {
   /** Text files waiting in the composer for the next message. */
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   // Appearance and personalisation live in the backend's settings (the
-  // frontend uses no browser storage). "system" follows the OS theme.
-  const [themePref, setThemePref] = useState<ThemePref>("system");
+  // frontend uses no browser storage). Dark until the person picks another;
+  // "system" follows the OS theme.
+  const [themePref, setThemePref] = useState<ThemePref>("dark");
   const systemDark = useMediaQuery("(prefers-color-scheme: dark)", true);
   const theme: "dark" | "light" = themePref === "system" ? (systemDark ? "dark" : "light") : themePref;
   const [reduceMotion, setReduceMotionState] = useState(false);
@@ -328,6 +340,15 @@ export default function Home() {
 
   useEffect(() => { document.documentElement.lang = locale(); }, []);
 
+  /* An error already written in the conversation is not said again by a toast.
+     The toast is for when that answer is out of sight: another page, or a
+     thread opened while it was still on its way. Read from callbacks that are
+     registered once, hence the ref. */
+  const screen = useRef({ chat: true, voice: "", ids: new Set<string>() });
+  const answerOnScreen = useCallback(
+    (msgId: string) => (screen.current.chat && screen.current.ids.has(msgId))
+      || screen.current.voice === msgId, []);
+
   /** Opened by the app itself on a first run (not reopened from Sobre). */
   const firstRunAuto = useRef(false);
   const finishFirstRun = useCallback(async () => {
@@ -343,7 +364,7 @@ export default function Home() {
     call<{ theme: ThemePref; reduceMotion: boolean; displayName: string; advancedMode: boolean }>("get_preferences")
       .then((prefs) => {
         if (!prefs) return;
-        setThemePref(prefs.theme ?? "system");
+        setThemePref(prefs.theme ?? "dark");
         setReduceMotionState(prefs.reduceMotion === true);
         setDisplayNameState(prefs.displayName ?? "");
         setAdvancedModeState(prefs.advancedMode === true);
@@ -504,30 +525,29 @@ export default function Home() {
       });
     }, "on_stream_start");
 
-    expose((_msgId: string, text: string) => {
+    expose((msgId: string, text: string) => {
       // Tool activity arrives as a status line. Turn it into readable tool
-      // cards rather than showing the raw backend string.
-      const match = /⚙️\s*(.+?)\.\.\./.exec(text);
+      // cards rather than showing the raw backend string. "⚙️ 2/5 · label" is
+      // a step of a plan, not an action: it stays a line of text.
+      const match = /^\s*⚙️(?!\s*\d+\/\d+ · )\s*(.+?)\.{3}\s*$/.exec(text);
       if (match) {
         const names = match[1].split(",").map((name) => name.trim()).filter(Boolean);
-        setStatus(names.length === 1 ? toolStatus(names[0]) : t("A usar {0} ferramentas…", { 0: names.length }));
-        setMessages((prev) => {
-          const next = [...prev];
-          for (let i = next.length - 1; i >= 0; i -= 1) {
-            if (next[i].role === "assistant") {
-              const existing = next[i].tools ?? [];
-              const merged: ToolEvent[] = [...existing];
-              for (const name of names) {
-                if (!merged.some((tool) => tool.name === name)) {
-                  merged.push({ name, state: "running", summary: TOOL_SUMMARY[name]?.() ?? t("A executar {0}…", { 0: name }) });
-                }
-              }
-              next[i] = { ...next[i], tools: merged };
-              break;
+        // The step's card says what is happening. Repeating it on the line
+        // under the answer said the same action twice.
+        setStatus("");
+        // On THIS turn's bubble, never on whatever is last on the screen: NANO
+        // may have said something by itself meanwhile (a reminder, a meeting),
+        // and a card there would never hear how its action ended.
+        setMessages((prev) => prev.map((m) => {
+          if (m.id !== msgId) return m;
+          const merged: ToolEvent[] = [...(m.tools ?? [])];
+          for (const name of names) {
+            if (!merged.some((tool) => tool.name === name)) {
+              merged.push({ name, state: "running", summary: toolRunning(name) });
             }
           }
-          return next;
-        });
+          return { ...m, tools: merged };
+        }));
       } else {
         setStatus(friendlyStatus(text));
       }
@@ -547,7 +567,8 @@ export default function Home() {
         // question asked in one conversation into the transcript of whichever
         // conversation the user had switched to.
         if (!prev.some((m) => m.id === msgId)) return prev;
-        return prev.map((m) => (m.id === msgId ? { ...m, content: m.content + chunk, streaming: true } : m));
+        return prev.map((m) => (m.id === msgId
+          ? { ...m, content: m.content + chunk, streaming: true, error: false, failure: undefined } : m));
       });
     }, "on_stream_chunk");
 
@@ -555,22 +576,24 @@ export default function Home() {
       setThinking(false);
       setListening(false);
       setStatus("");
-      const text = final?.text ?? final?.error;
+      const failed = final?.ok === false;
       const userId = userMessageId(msgId);
       setMessages((prev) => prev.map((m) => {
         // A PDF is read inside the turn, so only now is it known whether it
         // was cut; the question's bubble shows it like a cut text file.
         if (m.id === userId && Array.isArray(final?.attachments)) return { ...m, attachments: final.attachments };
         if (m.id !== msgId) return m;
-        const tools = (m.tools ?? []).map((tool) => tool.state === "running" ? { ...tool, state: "ok" as const, summary: t("{0} concluída", { 0: tool.name }) } : tool);
         return {
           ...m,
-          content: text ?? m.content,
+          // A broken turn's `text` is the reason, not an answer: it goes under
+          // what had already been written instead of replacing it.
+          content: failed ? m.content : final?.text ?? m.content,
           streaming: false,
-          error: final?.ok === false,
+          error: failed,
+          failure: failed ? noAnswer(final?.text || m.failure?.detail) : undefined,
           // Safe per-response diagnostics (provider, model, tokens, latency).
           meta: final?.meta ?? m.meta,
-          tools,
+          tools: settleTools(m.tools, final?.actions),
           // An ambiguous PC target: the candidates become buttons.
           clarification: final?.clarification ?? undefined,
         };
@@ -587,10 +610,9 @@ export default function Home() {
       setThinking(false);
       setStatus("");
       setMessages((prev) => prev.map((m) => m.id === msgId
-        ? { ...m, streaming: false, error: true,
-            content: m.content || t("**Não foi possível responder.** {0}", { 0: error?.detail ?? error?.code ?? "" }) }
+        ? { ...m, streaming: false, error: true, failure: noAnswer(error?.detail), tools: settleTools(m.tools) }
         : m));
-      notify(t("Erro ao responder"), "error");
+      if (!answerOnScreen(msgId)) notify(t("Não foi possível responder"), "error");
     }, "on_stream_error");
 
     // Rate limiting is a state with a known wait, not a generic error.
@@ -608,7 +630,8 @@ export default function Home() {
       });
       setStatus("");
       setThinking(false);
-      notify(info?.message ?? t("Limite temporário atingido."), "default");
+      // The banner above the composer already says it, with the countdown.
+      if (!screen.current.chat) notify(info?.message ?? t("Limite temporário atingido."), "default");
     }, "on_rate_limited");
 
     // Which phase of a voice turn we are in, so the UI can narrate it.
@@ -631,13 +654,13 @@ export default function Home() {
 
     // A completed voice turn. Carries its own turn id so a retry or a repeated
     // phrase cannot insert the exchange twice.
-    expose((turnId: string, userText: string, assistantText: string) => {
+    expose((turnId: string, userText: string, assistantText: string, answered?: boolean) => {
       setMessages((prev) => {
         if (prev.some((m) => m.id === turnId)) return prev;
         return [
           ...prev,
           { id: userMessageId(turnId), role: "user", content: userText, timestamp: new Date() },
-          { id: turnId, role: "assistant", content: assistantText, timestamp: new Date() },
+          { id: turnId, role: "assistant", content: assistantText, timestamp: new Date(), unanswered: answered === false },
         ];
       });
       // A spoken turn is persisted into the same thread as a typed one, so the
@@ -657,16 +680,24 @@ export default function Home() {
     // NANO speaks first (core/proactive.py): the morning briefing or a heads-up
     // before an event. It lands in the conversation as NANO's own message, so
     // it reads like JARVIS talking, and is not stored: it is about today.
-    expose((notice: { kind?: string; title?: string; text?: string }) => {
+    expose((notice: { kind?: string; title?: string; text?: string; id?: string;
+                      offer?: string; mutable?: boolean; silent?: boolean }) => {
       const text = String(notice?.text ?? "").trim();
       if (!text) return;
       const title = String(notice?.title ?? "").trim();
+      const id = String(notice?.id ?? "");
+      const offer = String(notice?.offer ?? "").trim();
       setMessages((prev) => [
         ...prev,
         { id: `notice-${crypto.randomUUID()}`, role: "assistant",
-          content: title ? `**${title}**\n\n${text}` : text, timestamp: new Date() },
+          content: title ? `**${title}**\n\n${text}` : text, timestamp: new Date(),
+          // Buttons only for a notice the gate gave an id (a briefing shown
+          // on demand has none and needs none).
+          notice: id && (offer || notice?.mutable)
+            ? { id, kind: String(notice?.kind ?? ""), offer: offer || undefined, mutable: !!notice?.mutable }
+            : undefined },
       ]);
-      if (!isDesktopRef.current) notify(title || text.split("\n")[0], "default");
+      if (!isDesktopRef.current && !notice?.silent) notify(title || text.split("\n")[0], "default");
     }, "on_proactive_notice");
 
     // A work mode finished. Each step went through the permission pipeline;
@@ -753,16 +784,34 @@ export default function Home() {
       setThinking(false);
       setStatus("");
       const transportDown = ack === null || ack === undefined;
-      const answer = transportDown
-        ? t("**Sem resposta do motor do NANO.** A ligação ao backend caiu ou expirou. Confirma que a janela do NANO continua aberta e recarrega a página.")
-        : t("**O pedido não foi aceite.** {0}.", { 0: ack?.error ?? t("motivo desconhecido") });
-      notify(transportDown ? t("Motor offline") : t("Pedido recusado"), "error");
+      if (!answerOnScreen(msgId)) notify(transportDown ? t("Motor offline") : t("Pedido recusado"), "error");
       setMessages((prev) => prev.map((m) => m.id === msgId
-        ? { ...m, content: answer, streaming: false, error: true,
-            tools: (m.tools ?? []).map((tool) => tool.state === "running" ? { ...tool, state: "ok" as const } : tool) }
+        ? { ...m, streaming: false, error: true, failure: notSent(ack), tools: settleTools(m.tools) }
         : m.id === userMessageId(msgId) ? { ...m, unsent: true } : m));
     });
   }, [input, pendingFiles, thinking, ready, notify]);
+
+  /** A button under something NANO said by itself (core/notice_gate.py).
+   *  Accepting asks the backend for the sentence to send and sends it as the
+   *  person's own message, so it meets every approval like anything typed. */
+  const answerNotice = useCallback(async (notice: NoticeInfo, action: NoticeAction): Promise<boolean> => {
+    if (action === "mute") {
+      const res = await call<{ ok?: boolean }>("mute_notice_kind", notice.kind);
+      if (res?.ok) notify(t("Não volto a avisar disto. Podes voltar a ligar em Definições → Geral."), "success");
+      return Boolean(res?.ok);
+    }
+    if (action === "accept" && (thinking || !ready)) {
+      // Accepting closes the offer on the backend, and sendMessage drops
+      // a message while a turn runs: the routine would be lost silently.
+      notify(t("Espera que eu acabe esta resposta e carrega outra vez."), "default");
+      return false;
+    }
+    const res = await call<{ ok?: boolean; send?: string; detail?: string }>("proactive_action", notice.id, action);
+    if (action !== "accept") return true;
+    if (res?.ok && res.send) sendMessage(res.send);
+    else notify(res?.detail ?? t("Esta sugestão já não está ativa."), "default");
+    return true;
+  }, [notify, sendMessage, thinking, ready]);
 
   /**
    * Ask the last question again, as it was or with new text.
@@ -806,12 +855,9 @@ export default function Home() {
       if (ack?.accepted) return;
       setThinking(false);
       setStatus("");
-      notify(t("Não foi possível tentar de novo"), "error");
+      if (!answerOnScreen(msgId)) notify(t("Não foi possível tentar de novo"), "error");
       setMessages((prev) => prev.map((m) => m.id === msgId
-        ? { ...m, streaming: false, error: true,
-            content: ack == null
-              ? t("**Sem resposta do motor do NANO.** Recarrega a página e tenta outra vez.")
-              : t("**O pedido não foi aceite.** {0}.", { 0: ack?.error ?? t("motivo desconhecido") }) }
+        ? { ...m, streaming: false, error: true, failure: notSent(ack) }
         // Whatever the backend took back, this question is not on disk now.
         : m.id === userMessageId(msgId) ? { ...m, unsent: true } : m));
     });
@@ -941,7 +987,7 @@ export default function Home() {
 
   const renameThread = useCallback((thread: Thread, title: string) => {
     call<any>("rename_conversation", thread.id, title).then((result) => {
-      if (result?.ok) { reloadThreads(); notify(t("Conversa renomeada")); }
+      if (result?.ok) { reloadThreads(); refreshRecallTitles(); notify(t("Conversa renomeada")); }
       else notify(t("Não foi possível mudar o nome"), "error");
     });
   }, [notify, reloadThreads]);
@@ -965,6 +1011,7 @@ export default function Home() {
     call<any>("delete_conversation", thread.id).then((result) => {
       if (!result?.ok) { notify(t("Não foi possível apagar"), "error"); return; }
       notify(t("Conversa apagada ({0} mensagens)", { 0: result.messages }));
+      refreshRecallTitles();
       if (thread.id === activeThreadId) {
         // The backend has already moved the Brain to another thread; ask it
         // which one rather than guessing, so the two never disagree about
@@ -989,6 +1036,7 @@ export default function Home() {
     const hadActive = activeThreadId != null && ids.includes(activeThreadId);
     call<any>("delete_conversations", ids).then((result) => {
       const removed = Number(result?.removed ?? 0);
+      if (removed) refreshRecallTitles();
       const failed = (result?.failed ?? []).length;
       if (!removed) {
         notify(t("Não foi possível apagar as conversas"), "error");
@@ -1008,8 +1056,8 @@ export default function Home() {
 
   const copyConversation = useCallback(async () => {
     const text = messages
-      .filter((m) => m.content.trim())
-      .map((m) => `${m.role === "user" ? t("Tu") : "NANO"}: ${m.content}`)
+      .filter((m) => turnWords(m))
+      .map((m) => `${m.role === "user" ? t("Tu") : "NANO"}: ${turnWords(m)}`)
       .join("\n\n");
     if (!text) { notify(t("Não há nada para copiar")); return; }
     try {
@@ -1188,8 +1236,8 @@ export default function Home() {
     setBusy(true);
     call<any>("set_preferred_cloud_provider", provider).then((result) => {
       setBusy(false);
-      if (result?.ok) { notify(t("Provedor: {0}", { 0: providerLabel(provider) }), "success"); refreshProviders(); refreshSettings(); refreshReadiness(); }
-      else notify(result?.detail ?? t("Não foi possível mudar de provedor"), "error");
+      if (result?.ok) { notify(t("Serviço de IA: {0}", { 0: providerLabel(provider) }), "success"); refreshProviders(); refreshSettings(); refreshReadiness(); }
+      else notify(result?.detail ?? t("Não foi possível mudar de serviço de IA"), "error");
     });
   }, [notify, providerLabel, refreshProviders, refreshSettings, refreshReadiness]);
 
@@ -1247,9 +1295,10 @@ export default function Home() {
   const voiceLast = useMemo(() => {
     const question = [...messages].reverse().find((m) => m.role === "user")?.content;
     const last = messages[messages.length - 1];
-    const raw = last?.role === "assistant" && !last.streaming ? cleanAssistantText(last.content) : "";
+    const raw = last?.role === "assistant" && !last.streaming ? cleanAssistantText(turnWords(last)) : "";
     const answer = raw.replace(/```[\s\S]*?```/g, "").replace(/[*_`#>|]/g, "").replace(/[-:]{3,}/g, "").replace(/\s+/g, " ").trim();
-    return { question, answer: answer.length > 600 ? `${answer.slice(0, 600)}…` : answer };
+    return { question, answer: answer.length > 600 ? `${answer.slice(0, 600)}…` : answer,
+             failed: last?.role === "assistant" && !last.streaming && wentWrong(last) };
   }, [messages]);
   const pendingCount = commandCenter?.permissions?.length ?? 0;
   const agentState = readiness?.agent.state ?? (gaveUp ? "BACKEND_OFFLINE" : "UNKNOWN");
@@ -1368,9 +1417,10 @@ export default function Home() {
   }, [notify, refreshKnowledge, refreshGraph]);
 
   const navCounts = useMemo(() => ({
-    tasks: counts?.badge ?? 0,
+    // A count on a page that is not there would be a number nobody can open.
+    tasks: advancedMode ? counts?.badge ?? 0 : 0,
     permissions: pendingCount,
-  }), [counts, pendingCount]);
+  }), [advancedMode, counts, pendingCount]);
 
   /** The rate-limited provider as a person names it, from the live list. */
   const rateLimitProvider = rateLimit
@@ -1382,7 +1432,7 @@ export default function Home() {
     if (rateLimit) return t("{0}: espera ~{1}s", { 0: rateLimitProvider, 1: rateLimit.waitSeconds });
     if (readiness?.emergencyStop) return t("Execução bloqueada");
     if (pendingCount > 0) return t("{0} por autorizar", { 0: pendingCount });
-    if (providers?.route?.usable === false) return t("Sem provedor de IA");
+    if (providers?.route?.usable === false) return t("Sem serviço de IA");
     // The wake detector reports MIC_SILENT when chunks arrive with no energy.
     // Saying "operacional" then would be untrue.
     if (readiness?.wakePhrase?.state === "MIC_SILENT") return t("Microfone sem áudio");
@@ -1394,7 +1444,7 @@ export default function Home() {
     if (gaveUp) return t("Motor offline");
     const route = providers?.route;
     if (!route) return t("A ligar…");
-    if (!route.usable) return t("Sem provedor");
+    if (!route.usable) return t("Sem serviço de IA");
     // The provider's own name, from the payload. This read "Groq", "Local" or
     // an em dash, so every Gemini turn was labelled "—" in the top bar -- and
     // a third provider would have been too.
@@ -1472,6 +1522,15 @@ export default function Home() {
   /* The home screen: nothing said yet and nothing pending. It names itself
      ("Como posso ajudar?"), so the top bar carries no title there. */
   const approvalInline = view === "chat" && !showFirstRun && !voiceModeOpen;
+  /* The voice mode covers the chat and shows only the last answer. It shows the
+     reason of a failure only when that answer had not started: a half-written
+     one stays as it was, so there the toast is still needed. */
+  const lastShown = messages[messages.length - 1];
+  screen.current = {
+    chat: approvalInline,
+    voice: voiceModeOpen && lastShown && !lastShown.content ? lastShown.id : "",
+    ids: new Set(messages.map((m) => m.id)),
+  };
   const hero = isChat && !showFirstRun && messages.length === 0 && !thinking && !confirmReq;
 
   /* Every thread is writable now, so there is exactly one set of messages on
@@ -1615,11 +1674,13 @@ export default function Home() {
                       userName={userName} connecting={!ready && !gaveUp}
                       advanced={advancedMode}
                       onRetry={() => rerunLastTurn()}
+                      onSetup={providers?.route?.usable === false ? () => openSettingsSection("ai") : undefined}
                       onEdit={(text) => rerunLastTurn(text)}
                       onChoose={(reply) => sendMessage(reply)}
                       onOpenPanel={setPanelDoc}
                       readAloud={readAloud}
                       onOpenConversation={openThreadById}
+                      onNotice={answerNotice}
                     />
                   )}
                   {/* The provider's own wait, counted down, until it is over. It
@@ -1628,13 +1689,16 @@ export default function Home() {
                   {!showFirstRun && rateLimit && (
                     <div className="chat-notice rate-limit" role="status">
                       <span>
-                        <strong>{rateLimitProvider}:</strong> {rateLimit.message}{" "}{t("Tenta de novo dentro de ~{0} s.", { 0: rateLimit.waitSeconds })}
+                        {/* Not the backend's sentence: it carries the seconds of
+                            the moment it was sent, beside a countdown. */}
+                        <strong>{rateLimitProvider}:</strong> {t("Limite temporário atingido.")}{" "}{t("Tenta de novo dentro de ~{0} s.", { 0: rateLimit.waitSeconds })}
                       </span>
                     </div>
                   )}
-                  {!showFirstRun && providers?.route?.usable === false && (
+                  {/* A turn that just failed offers this same button itself. */}
+                  {!showFirstRun && providers?.route?.usable === false && !lastShown?.failure && (
                     <div className="chat-notice setup-notice" role="status">
-                      <span>{t("Configura um provedor cloud ou um modelo local para conversar.")}</span>
+                      <span>{t("Configura um serviço de IA na nuvem ou um modelo local para conversar.")}</span>
                       {/* Primary: with no provider this is the ONE action that
                           unblocks the app, and it was styled as a neutral
                           secondary button sitting beside the sentence explaining
@@ -1775,6 +1839,7 @@ export default function Home() {
                   )}
                   {view === "status" && (
                     <StatusPage readiness={readiness} providers={providers}
+                                advancedMode={advancedMode}
                                 commandCenter={commandCenter} loading={ccLoading}
                                 pcSnapshot={pcSnapshot} pcLoading={pcLoading}
                                 onRefreshPc={refreshPc}
@@ -1819,8 +1884,10 @@ export default function Home() {
         phase={voicePhase?.phase}
         listening={listening}
         voiceReady={ready && readiness?.voice.state === "READY" && !thinking}
+        answering={thinking}
         lastQuestion={voiceLast.question}
         lastAnswer={voiceLast.answer}
+        lastFailed={voiceLast.failed}
         onTalk={startVoice}
         onStop={listening ? cancelVoice : stopWork}
         onClose={() => setVoiceModeOpen(false)}

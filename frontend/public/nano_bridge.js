@@ -79,7 +79,7 @@
   function on_wake_detected(transcript) { return dispatch("on_wake_detected", [transcript]); }
   eel.expose(on_wake_detected, "on_wake_detected");
 
-  function on_voice_exchange(turnId, userText, assistantText) { return dispatch("on_voice_exchange", [turnId, userText, assistantText]); }
+  function on_voice_exchange(turnId, userText, assistantText, answered) { return dispatch("on_voice_exchange", [turnId, userText, assistantText, answered]); }
   eel.expose(on_voice_exchange, "on_voice_exchange");
 
   // Which phase of a voice turn Nano is in, so the UI can narrate it.

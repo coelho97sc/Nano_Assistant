@@ -11,20 +11,26 @@
  *    wants it. Raw JSON is never dumped inline.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Icon from "./Icon";
-import NanoLogo from "./NanoLogo";
+import Icon, { type IconName } from "./Icon";
+import NanoFace from "./NanoFace";
 import { Button, formatTime } from "./ui";
 import { BRAND_NAME } from "../lib/brand";
 import { call } from "../lib/backend";
 import { t } from "../lib/i18n";
+import { toolName } from "../lib/toolNames";
 import {
   ACCEPT, MAX_FILES, formatSize, readAttachment,
   type AttachmentSummary, type PendingFile,
 } from "../lib/attachments";
 
+/** How an action ended. The first six are the engine's own words
+ *  (core/response_meta.ACTION_ENDINGS); "unknown" is this window's, for an
+ *  action whose ending never arrived. It is never taken for success. */
+export type ToolEnding = "ok" | "failed" | "refused" | "blocked" | "cancelled" | "choice" | "unknown";
+
 export type ToolEvent = {
   name: string;
-  state: "running" | "ok" | "error" | "approval";
+  state: "running" | ToolEnding;
   summary?: string;
   detail?: string;
 };
@@ -67,6 +73,8 @@ export interface ResponseMeta {
   attempted_model?: string;
   local_model?: string;
   retry_in_seconds?: number;
+  /** The words of this turn are the reason there is no answer. */
+  unanswered?: boolean;
   tools_offered?: number;
   tools_available?: number;
   prompt_tokens?: number;
@@ -104,14 +112,14 @@ const REASON_TEXT: Record<string, string> = {
   rate_limit: t("limite temporário atingido"),
   timeout: t("demorou demasiado a responder"),
   unavailable: t("não foi possível contactar"),
-  provider_error: t("o serviço do provedor falhou"),
+  provider_error: t("o serviço de IA falhou"),
   auth: t("a chave de API foi recusada"),
   bad_request: t("o pedido foi recusado"),
   model_unavailable: t("o modelo não está disponível nesta conta"),
   cooldown: t("em pausa após uma falha recente"),
   setup_required: t("falta configurar a chave ou o modelo"),
   cancelled: t("o pedido foi cancelado"),
-  no_cloud_available: t("nenhum provedor cloud estava disponível"),
+  no_cloud_available: t("nenhum serviço de IA na nuvem estava disponível"),
   cloud_mode: t("modo Cloud: sem recurso ao modelo local"),
   partial_answer: t("a resposta foi interrompida a meio"),
   routing_bug: t("erro de encaminhamento interno"),
@@ -150,7 +158,13 @@ export interface Message {
   streaming?: boolean;
   tools?: ToolEvent[];
   error?: boolean;
+  /** Why this turn has no answer. Apart from `content`, so that what NANO had
+   *  already written stays where it was. */
+  failure?: Failure;
   meta?: ResponseMeta;
+  /** A spoken turn whose words say why there is no answer (typed ones carry
+   *  the same fact in `meta`). See wentWrong. */
+  unanswered?: boolean;
   clarification?: Clarification;
   /** Files sent with a user turn: names, sizes and kinds only. */
   attachments?: AttachmentSummary[];
@@ -158,6 +172,72 @@ export interface Message {
    * "Tentar de novo" sends it again as a new message: rewinding "the last
    * turn" would have deleted the PREVIOUS exchange, the last one on disk. */
   unsent?: boolean;
+  /** Something NANO said by itself (core/notice_gate.py): what its buttons
+   *  need. The offer is only a label; accepting asks the backend for the
+   *  sentence to send, so a button never acts by itself. */
+  notice?: NoticeInfo;
+}
+
+/** Words for the person, never a code: a title and one sentence. */
+export type Failure = {
+  title: string;
+  detail: string;
+  /** The engine is gone: asking again cannot work until the window reloads. */
+  reload?: boolean;
+};
+
+/** Everything a turn says, its reason for having no answer included: what
+ *  "copy the conversation" and the voice mode read. */
+export function turnWords(message: Message): string {
+  const why = message.failure ? `${message.failure.title}. ${message.failure.detail}` : "";
+  return [message.content, why].filter((part) => part.trim()).join("\n\n");
+}
+
+export type NoticeInfo = { id: string; kind: string; offer?: string; mutable?: boolean };
+export type NoticeAction = "accept" | "dismiss" | "mute";
+
+/** The buttons under a notice. Null where there are none (the voice overlay). */
+/** Answers a notice's button. Resolves false when nothing happened (NANO was
+ *  still answering), so the button comes back instead of staying pressed. */
+type NoticeHandler = (notice: NoticeInfo, action: NoticeAction) => Promise<boolean | void> | void;
+const NoticeContext = React.createContext<NoticeHandler | null>(null);
+
+/**
+ * "Sim" / "Agora não" under an offer, and "Não me avises disto" under any
+ * notice whose kind the person can turn off. Pressed once, the row settles.
+ */
+function NoticeActions({ notice }: { notice: NoticeInfo }) {
+  const onAction = React.useContext(NoticeContext);
+  const [done, setDone] = useState<NoticeAction | null>(null);
+  if (!onAction || (!notice.offer && !notice.mutable)) return null;
+  const press = (action: NoticeAction) => {
+    setDone(action);
+    void Promise.resolve(onAction(notice, action)).then((handled) => {
+      if (handled === false) setDone(null);
+    }).catch(() => setDone(null));
+  };
+  return (
+    <div className="msg__choices notice-actions" role="group" aria-label={t("Responder ao aviso")}>
+      {notice.offer ? (
+        <>
+          <button type="button" className="choice-chip" disabled={done !== null} title={notice.offer}
+                  aria-pressed={done === "accept"} onClick={() => press("accept")}>
+            {notice.offer}
+          </button>
+          <button type="button" className="choice-chip" disabled={done !== null} title={t("Agora não")}
+                  aria-pressed={done === "dismiss"} onClick={() => press("dismiss")}>
+            {t("Agora não")}
+          </button>
+        </>
+      ) : null}
+      {notice.mutable ? (
+        <button type="button" className="notice-actions__mute" disabled={done === "mute"}
+                title={t("Não me avises disto")} onClick={() => press("mute")}>
+          {done === "mute" ? t("Não volto a avisar disto") : t("Não me avises disto")}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 /** The files on a sent message, or waiting in the composer. */
@@ -468,19 +548,55 @@ function Markdown({ text }: { text: string }) {
 
 /* ── Tool activity ────────────────────────────────────────────────────── */
 
-const TOOL_ICON: Record<ToolEvent["state"], string> = {
-  running: "◌", ok: "✓", error: "✕", approval: "⛨",
+/** One icon and one phrase per ending: the colour only repeats them. */
+const ENDING: Record<ToolEnding, { icon: IconName; says: string }> = {
+  ok: { icon: "check", says: t("Concluída") },
+  failed: { icon: "close", says: t("Falhou") },
+  refused: { icon: "ban", says: t("Recusada") },
+  blocked: { icon: "shield", says: t("Bloqueada por segurança") },
+  cancelled: { icon: "minusCircle", says: t("Cancelada") },
+  choice: { icon: "list", says: t("Faltou escolher") },
+  unknown: { icon: "help", says: t("Sem confirmação do resultado") },
 };
+
+/**
+ * The turn is over: each card takes the ending the engine reported for it.
+ *
+ * `actions` is `on_stream_end`'s list, one entry per call, in order. One card
+ * can stand for several calls of the same action, so it becomes one card per
+ * DIFFERENT ending: an application that opened on the second attempt still
+ * shows the attempt that failed. A word this window does not know, or an
+ * action the engine said nothing about, is "unknown" -- never a tick.
+ */
+export function settleTools(tools: ToolEvent[] | undefined, actions?: unknown): ToolEvent[] {
+  const told: { name?: unknown; ending?: unknown }[] = Array.isArray(actions) ? actions : [];
+  return (tools ?? []).flatMap((tool) => {
+    if (tool.state !== "running" && tool.state !== "unknown") return [tool];
+    const endings = new Set<ToolEnding>();
+    for (const action of told) {
+      const word = String(action?.ending ?? "");
+      if (action?.name === tool.name && Object.prototype.hasOwnProperty.call(ENDING, word)) {
+        endings.add(word as ToolEnding);
+      }
+    }
+    if (!endings.size) endings.add("unknown");
+    return [...endings].map((state) => ({ ...tool, state, summary: toolName(tool.name) }));
+  });
+}
 
 function ToolCard({ event }: { event: ToolEvent }) {
   const [open, setOpen] = useState(false);
+  const ending = event.state === "running" ? null : ENDING[event.state];
   return (
-    <div className={`tool-card tool-card--${event.state}`}>
+    <div className={`tool-card tool-card--${event.state}`} data-tool={event.name}>
       <div className="tool-card__head">
-        <span className="tool-card__icon" aria-hidden="true">{TOOL_ICON[event.state]}</span>
+        <span className="tool-card__icon" aria-hidden="true">
+          {ending ? <Icon name={ending.icon} size={15} strokeWidth={2} /> : "◌"}
+        </span>
         <span className="tool-card__title">
           {event.summary || event.name}
         </span>
+        {ending && <span className="tool-card__ending">{ending.says}</span>}
         {event.detail && (
           <button type="button" className="tool-card__toggle" onClick={() => setOpen((v) => !v)}
                   aria-expanded={open} aria-label={t("Detalhes técnicos")}>
@@ -489,6 +605,33 @@ function ToolCard({ event }: { event: ToolEvent }) {
         )}
       </div>
       {open && event.detail && <div className="tool-card__details">{event.detail}</div>}
+    </div>
+  );
+}
+
+/* ── A turn with no answer ─────────────────────────────────────────────── */
+
+/** The button on a turn with no answer; `why` replaces the reason when the
+ *  button would not follow from it. */
+type WayOut = { label: string; run: () => void; why?: string };
+
+/**
+ * Why there is no answer, and the one thing to do about it.
+ *
+ * It sits in the reading column like any other part of the turn. The button is
+ * only there on the last turn, where it still does something.
+ */
+function TurnFailure({ failure, action }: {
+  failure: Failure; action?: WayOut;
+}) {
+  return (
+    <div className="turn-failure">
+      <span className="turn-failure__icon" aria-hidden="true"><Icon name="alert" size={18} /></span>
+      <div className="turn-failure__words">
+        <p className="turn-failure__title">{failure.title}</p>
+        <p className="turn-failure__detail">{action?.why ?? failure.detail}</p>
+      </div>
+      {action && <Button size="sm" variant="primary" onClick={action.run}>{action.label}</Button>}
     </div>
   );
 }
@@ -542,23 +685,56 @@ const CHEVRON = "m6 9 6 6 6-6";
  * read. The affordance comes from a hairline surface that only fills in on
  * hover, focus and open — not from size.
  */
+/**
+ * Did this answer come from another AI because the usual one FAILED?
+ *
+ * Tagged only when something actually failed on the way: a provider attempt
+ * that did not answer, or a reason other than "the cloud was never set up".
+ * A local-only setup records fallback_used with nothing having failed.
+ */
+export function failedOver(meta: ResponseMeta): boolean {
+  const attempts = meta.provider_attempts ?? [];
+  const failedHop = attempts.some((attempt) => attempt.outcome && attempt.outcome !== "ok");
+  const rawReason = String(meta.fallback_reason ?? "");
+  return Boolean(meta.fallback_used)
+    && (failedHop || (Boolean(rawReason) && !EXPECTED_FALLBACK.has(rawReason)));
+}
+
+/**
+ * One quiet line under an answer that another AI gave because the usual one
+ * failed, e.g. "Groq: temporary limit reached. Mistral answered."
+ *
+ * The free cloud plans have daily limits, and NANO switching on its own is
+ * the right thing to do; but a person whose answers suddenly get slower or
+ * different deserves to know why without opening Modo avançado.
+ */
+export function FallbackNote({ meta }: { meta: ResponseMeta }) {
+  if (!meta.provider || !failedOver(meta)) return null;
+  const from = meta.fallback_from ?? meta.attempted_provider;
+  const reason = reasonText(meta.fallback_reason) || t("não respondeu");
+  const text = from && from !== meta.provider
+    ? t("{0}: {1}. Respondeu {2}.", { 0: providerName(from), 1: reason, 2: providerName(meta.provider) })
+    : t("Respondeu {0} ({1}).", { 0: providerName(meta.provider), 1: reason });
+  return (
+    <p className="msg__fallback" role="note">
+      <span className="msg__fallback-dot" aria-hidden="true" />
+      <span>{text}</span>
+    </p>
+  );
+}
+
 function TechnicalDetails({ meta, id }: { meta: ResponseMeta; id: string }) {
   const [open, setOpen] = useState(false);
   const panelId = `meta-${id}`;
 
   const attempts = meta.provider_attempts ?? [];
   // Only worth drawing when the turn actually crossed a provider. One hop is
-  // already stated by "Provedor" above it, and repeating it as a chain would be
+  // already stated by "Serviço de IA" above it, and repeating it as a chain would be
   // a diagram of nothing.
   const crossed = attempts.length > 1;
   const reason = reasonText(meta.fallback_reason);
   const fellBack = Boolean(meta.fallback_used);
-  // Tagged only when something actually FAILED on the way: a provider attempt
-  // that did not answer, or a reason other than "the cloud was never set up".
-  // A local-only setup records fallback_used with nothing having failed.
-  const failedHop = attempts.some((attempt) => attempt.outcome && attempt.outcome !== "ok");
-  const rawReason = String(meta.fallback_reason ?? "");
-  const surprising = fellBack && (failedHop || (Boolean(rawReason) && !EXPECTED_FALLBACK.has(rawReason)));
+  const surprising = failedOver(meta);
   const from = meta.fallback_from ?? meta.attempted_provider;
 
   return (
@@ -582,7 +758,7 @@ function TechnicalDetails({ meta, id }: { meta: ResponseMeta; id: string }) {
 
       <div id={panelId} className="msg__meta-panel" hidden={!open}>
         <dl className="kv">
-          <dt>{t("Provedor")}</dt>
+          <dt>{t("Serviço de IA")}</dt>
           <dd>
             {providerName(meta.provider)}
             {surprising ? t(" · fallback") : ""}
@@ -626,7 +802,7 @@ function TechnicalDetails({ meta, id }: { meta: ResponseMeta; id: string }) {
         </dl>
 
         {crossed && (
-          <ol className="meta-chain" aria-label={t("Provedores tentados nesta resposta")}>
+          <ol className="meta-chain" aria-label={t("Serviços de IA tentados nesta resposta")}>
             {attempts.map((attempt, index) => (
               <li key={`${attempt.provider}-${index}`}
                   className={`meta-chain__step${attempt.outcome === "ok" ? " is-ok" : ""}`}>
@@ -653,6 +829,17 @@ const RecallContext = React.createContext<((id: string) => void) | null>(null);
 
 /** Titles already looked up, shared by every chip in the window. */
 const recallTitles = new Map<string, string | null>();
+/** Bumped when a conversation is renamed or deleted: every chip asks again
+ *  (and keeps showing what it had until the answer comes). */
+let recallGeneration = 0;
+const recallFetched = new Map<string, number>();
+const recallListeners = new Set<() => void>();
+
+/** Conversations were renamed or deleted: the "Lembrei-me de" chips refresh. */
+export function refreshRecallTitles() {
+  recallGeneration += 1;
+  recallListeners.forEach((listener) => listener());
+}
 
 /** "Fui buscar a: «PC novo» · 12/11" — where an answer's memory came from.
  *
@@ -664,17 +851,29 @@ function RecallChips({ recalled }: { recalled: NonNullable<ResponseMeta["recalle
   const open = React.useContext(RecallContext);
   const ids = recalled.map((item) => item.conversationId);
   const [, setVersion] = useState(0);
+  const [generation, setGeneration] = useState(recallGeneration);
   useEffect(() => {
-    const missing = ids.filter((id) => !recallTitles.has(id));
+    const listener = () => setGeneration(recallGeneration);
+    recallListeners.add(listener);
+    return () => { recallListeners.delete(listener); };
+  }, []);
+  useEffect(() => {
+    const missing = ids.filter((id) => recallFetched.get(id) !== recallGeneration);
     if (!missing.length) return;
     let alive = true;
-    call<{ titles?: Record<string, string> }>("conversation_titles", missing).then((result) => {
-      for (const id of missing) recallTitles.set(id, result?.titles?.[id] ?? null);
+    const asked = recallGeneration;
+    call<{ ok?: boolean; titles?: Record<string, string> }>("conversation_titles", missing).then((result) => {
+      // A failed lookup is not remembered as "deleted": the next render asks again.
+      if (!result || result.ok === false || typeof result.titles !== "object" || result.titles === null) return;
+      for (const id of missing) {
+        recallTitles.set(id, result.titles[id] ?? null);
+        recallFetched.set(id, asked);
+      }
       if (alive) setVersion((value) => value + 1);
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids.join("|")]);
+  }, [ids.join("|"), generation]);
   const shown = recalled.filter((item) => recallTitles.get(item.conversationId));
   if (!shown.length) return null;
   return (
@@ -711,6 +910,31 @@ function initialsOf(name?: string | null): string | null {
   return parts.slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
+/** This turn failed, or its words are the reason there is no answer (no key, no
+ *  internet, a spent quota): the backend knows which, in core/response_meta.py. */
+export function wentWrong(message: Message): boolean {
+  return Boolean(message.error || message.unanswered || message.meta?.unanswered);
+}
+
+/** How long the pleased face stays after an answer ends. */
+const DONE_MS = 1600;
+
+/** True for a moment after an answer ends well while it is on screen. Turns
+ *  read back from an old conversation never streamed here, so never set it. */
+function useJustDone(streaming: boolean, unfinished: boolean): boolean {
+  const [done, setDone] = useState(false);
+  const was = useRef(streaming);
+  useEffect(() => {
+    const ended = was.current && !streaming && !unfinished;
+    was.current = streaming;
+    setDone(ended);
+    if (!ended) return;
+    const timer = window.setTimeout(() => setDone(false), DONE_MS);
+    return () => window.clearTimeout(timer);
+  }, [streaming, unfinished]);
+  return done;
+}
+
 /**
  * One turn, laid out the way Chatbot UI lays out a message: a header with the
  * speaker's avatar and name, then the content, in the same reading column for
@@ -722,7 +946,7 @@ function initialsOf(name?: string | null): string | null {
  * exchange scans as a steady rhythm of turns rather than as two columns.
  */
 function MessageBubble({
-  message, status, userName, onRetry, onEdit, onChoose, advanced = false,
+  message, status, userName, onRetry, onSetup, onEdit, onChoose, advanced = false,
 }: {
   message: Message;
   advanced?: boolean;
@@ -730,6 +954,8 @@ function MessageBubble({
   userName?: string | null;
   /** Set only on the LAST answer of the open thread, and only when idle. */
   onRetry?: () => void;
+  /** Same turn, while no AI service can answer: trying again would not help. */
+  onSetup?: () => void;
   /** Set only on the LAST question of the open thread, and only when idle. */
   onEdit?: (text: string) => void;
   /** Only passed for the latest answer: older choices are history. */
@@ -739,6 +965,9 @@ function MessageBubble({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const isUser = message.role === "user";
+  const failed = wentWrong(message);
+  // "Qual delas?" is a question back, not a finished job.
+  const justDone = useJustDone(Boolean(message.streaming), failed || Boolean(message.clarification));
   const text = isUser ? message.content : cleanAssistantText(message.content);
   const initials = initialsOf(userName);
 
@@ -765,16 +994,30 @@ function MessageBubble({
   // The latest answer keeps its actions visible, as in every chat app; older
   // turns reveal theirs on hover and on keyboard focus.
   const pinned = Boolean(onRetry);
+  const { failure } = message;
+  const wayOut: WayOut | undefined = !failure || !onRetry ? undefined
+    : failure.reload ? { label: t("Recarregar"), run: () => window.location.reload() }
+      : onSetup ? { label: t("Configurar IA"), run: onSetup,
+                    why: t("Configura um serviço de IA na nuvem ou um modelo local para conversar.") }
+        : { label: t("Tentar de novo"), run: onRetry };
+  /* The face beside NANO's name follows this turn's real state: worried when
+     it failed (never a smile over an error), thinking until the first word,
+     speaking while this answer is being read aloud, pleased for a moment when
+     it ends. Each is also said in words by the turn itself. */
+  const mood = failed ? "error"
+    : message.streaming && !text ? "thinking"
+      : readAloud?.readingId === message.id ? "speaking"
+        : justDone ? "done" : "calm";
 
   return (
-    <article className={`msg msg--${message.role}${message.error ? " msg--error" : ""}`}>
+    <article className={`msg msg--${message.role}`}>
       <header className="msg__head">
         {isUser ? (
           <span className="msg__avatar msg__avatar--user" aria-hidden="true">
             {initials ?? <Icon name="user" size={14} />}
           </span>
         ) : (
-          <NanoLogo size={22} className="msg__avatar" />
+          <NanoFace size={24} mood={mood} className="msg__avatar" />
         )}
         <span className="msg__author">{isUser ? (userName || t("Tu")) : BRAND_NAME}</span>
         <span className="msg__time">{formatTime(message.timestamp)}</span>
@@ -803,7 +1046,7 @@ function MessageBubble({
             <Button size="sm" variant="primary" onClick={saveEdit} disabled={!draft.trim()}>{t("Enviar")}</Button>
           </div>
         </div>
-      ) : (
+      ) : failure && !text ? null : (
         <div className="msg__body">
           {isUser && message.attachments?.length ? <FileChips files={message.attachments} /> : null}
           {isUser ? text : <Markdown text={text} />}
@@ -824,6 +1067,8 @@ function MessageBubble({
           {message.streaming && text && <span className="caret" aria-hidden="true" />}
         </div>
       )}
+
+      {failure && <TurnFailure failure={failure} action={wayOut} />}
 
       {showActions && (
         <div className={`msg__actions${pinned ? " msg__actions--pinned" : ""}`}>
@@ -860,18 +1105,25 @@ function MessageBubble({
               <Icon name="edit" size={15} />
             </button>
           )}
-          {onRetry && (
+          {/* An answer that only says why there is none (no internet, a spent
+              quota) offers it in words -- unless no AI service can answer,
+              when the notice above the composer leads to Settings. */}
+          {onRetry && !failure && (!failed ? (
             <button type="button" className="msg__action" onClick={onRetry}
                     aria-label={t("Tentar de novo")} title={t("Tentar de novo")}>
               <Icon name="refresh" size={15} />
             </button>
-          )}
+          ) : !onSetup && <Button size="sm" onClick={onRetry}>{t("Tentar de novo")}</Button>)}
         </div>
       )}
+
+      {!isUser && !message.streaming && message.meta ? <FallbackNote meta={message.meta} /> : null}
 
       {!isUser && !message.streaming && message.meta?.recalled?.length ? (
         <RecallChips recalled={message.meta.recalled} />
       ) : null}
+
+      {!isUser && message.notice ? <NoticeActions notice={message.notice} /> : null}
 
       {onChoose && !isUser && !message.streaming && message.clarification?.options?.length ? (
         <ClarificationChoices clarification={message.clarification} onChoose={onChoose} />
@@ -931,10 +1183,12 @@ export function greeting(name?: string | null, now: Date = new Date()): string {
 }
 
 export function Conversation({
-  messages, status, thinking, userName, connecting = false, onRetry, onEdit, onChoose, advanced = false,
-  onOpenPanel, readAloud = null, onOpenConversation,
+  messages, status, thinking, userName, connecting = false, onRetry, onSetup, onEdit, onChoose, advanced = false,
+  onOpenPanel, readAloud = null, onOpenConversation, onNotice,
 }: {
   messages: Message[];
+  /** A button under something NANO said by itself. */
+  onNotice?: NoticeHandler;
   /** Open an older conversation from a "Lembrei-me de" chip (Memory M3). */
   onOpenConversation?: (id: string) => void;
   /** Read an answer aloud; null when NANO's voice can't speak. */
@@ -945,6 +1199,8 @@ export function Conversation({
   advanced?: boolean;
   /** Ask the last question again. Offered on the last answer only. */
   onRetry?: () => void;
+  /** Open the AI settings. Given only while no AI service can answer. */
+  onSetup?: () => void;
   /** Re-send the last question with new text. Offered on the last question only. */
   onEdit?: (text: string) => void;
   status: string;
@@ -1018,7 +1274,7 @@ export function Conversation({
             below it (rendered by the shell). No dashboard and no cards: the
             one thing to do here is start talking. */}
         <div className="chat-hero">
-          <NanoLogo size={56} className="chat-hero__mark" />
+          <NanoFace size={92} className="chat-hero__mark" />
           <h1 className="chat-hero__title">{greeting(userName)}</h1>
           <p className="chat-hero__sub">{t("Como posso ajudar?")}</p>
           {connecting && (
@@ -1033,6 +1289,7 @@ export function Conversation({
     <PanelContext.Provider value={onOpenPanel ?? null}>
     <RecallContext.Provider value={onOpenConversation ?? null}>
     <ReadAloudContext.Provider value={readAloud}>
+    <NoticeContext.Provider value={onNotice ?? null}>
     <div className="conversation" role="log" aria-live="polite" aria-label={t("Conversa")}
          ref={scrollRef} onScroll={onScroll}>
       <div className="conversation__inner">
@@ -1049,6 +1306,7 @@ export function Conversation({
               key={message.id} message={message} status={status} userName={userName}
               advanced={advanced}
               onRetry={!thinking && isLast && message.role === "assistant" && retryable ? onRetry : undefined}
+              onSetup={onSetup}
               onEdit={!thinking && isLastQuestion && retryable ? onEdit : undefined}
               onChoose={isLast && !thinking ? onChoose : undefined}
             />
@@ -1056,7 +1314,7 @@ export function Conversation({
         })}
         {standalone && (
           <div className="thinking thinking--standalone" role="status" aria-live="polite">
-            <span className="thinking__mark" aria-hidden="true"><NanoLogo size={22} /></span>
+            <NanoFace size={24} mood="thinking" className="thinking__face" />
             <span className="thinking__text">{status?.trim() || t("A pensar…")}</span>
           </div>
         )}
@@ -1069,6 +1327,7 @@ export function Conversation({
         </button>
       )}
     </div>
+    </NoticeContext.Provider>
     </ReadAloudContext.Provider>
     </RecallContext.Provider>
     </PanelContext.Provider>
