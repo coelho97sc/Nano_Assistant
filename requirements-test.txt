@@ -18,7 +18,7 @@ pypdf>=7.4.2,<8
 # which core/local_control_plane.py needs. None of this is audio/GUI/hardware.
 eel>=0.18.2,<1
 # core/mobile_link.py (phone pairing and the sealed messages) and the QR code.
-cryptography>=46,<51
+cryptography>=46,<52
 segno>=1.6,<2
 # core/mobile_relay.py (the phone away from home) and its tests' stand-in relay.
 aiohttp>=3.9,<4
